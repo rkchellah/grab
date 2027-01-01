@@ -1,0 +1,9 @@
+# Docs stay on this computer (AGENTS.md section 6)
+docs/
+
+.env*
+!.env.example
+
+node_modules/
+dist/
+target/
