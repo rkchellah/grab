@@ -14,6 +14,8 @@ Status: an empty window. Downloading is not built yet.
 
 Open a new terminal after installing them. Visual Studio is not needed.
 
+Keep the project in a folder whose path has no spaces: MinGW cannot link it otherwise.
+
 ## Commands
 
 | Command | What it does |

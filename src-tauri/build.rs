@@ -19,6 +19,15 @@ fn replace_default_manifest() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=manifest.xml");
 
     let out_dir = env::var("OUT_DIR")?;
+    // GCC splits the path to our file at a space, and the link then fails.
+    if out_dir.contains(char::is_whitespace) {
+        return Err(format!(
+            "the build folder's path has a space in it, which MinGW cannot link. \
+             Move the project or set CARGO_TARGET_DIR to a path without spaces. \
+             Current path: {out_dir}"
+        )
+        .into());
+    }
     let status = Command::new("windres")
         .args([
             "--input",

@@ -71,8 +71,8 @@
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }
@@ -115,8 +115,8 @@
                     "message": "downloads may import only from: shared."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }
@@ -158,8 +158,8 @@
                     "message": "media may import only from: shared, downloads."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }
@@ -201,8 +201,8 @@
                     "message": "browser may import only from: shared, downloads."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }
@@ -245,8 +245,8 @@
                     "message": "settings may import only from: shared."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }
@@ -290,8 +290,8 @@
                     "message": "shared may not import from any vertical."
                   },
                   {
-                    "group": ["./../**"],
-                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
                   }
                 ]
               }

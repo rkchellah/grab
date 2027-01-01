@@ -48,6 +48,7 @@ const cases = [
   ["src/downloads", "./media", "allowed"],
   ["src/downloads", "./shared/row", "allowed"],
   ["src/downloads", "./../media", "rejected"],
+  ["src/downloads", "./nested/../../media", "rejected"],
   ["src/downloads", "./../shared/button", "rejected"],
   ["src/app", "./../downloads/queue", "rejected"],
   ["src/shared", "@tauri-apps/api/app", "allowed"],
