@@ -18,6 +18,8 @@ export type GrabError =
   | { kind: "liveVideo" }
   | { kind: "noVideo" }
   | { kind: "videoHelper" }
+  | { kind: "nameTaken" }
+  | { kind: "nameNotAllowed" }
   | { kind: "outOfDate" }
   | { kind: "unknown" };
 
@@ -44,6 +46,8 @@ export type Download = {
   canResume: boolean;
   pieces: boolean[] | null;
   video: { choice: Choice; height: number | null } | null;
+  // Finished, and of a kind Rust allows to be opened: never a program.
+  canOpen: boolean;
   state:
     | { status: "queued" }
     | { status: "running"; bytesPerSecond: number }
@@ -86,7 +90,9 @@ export type Update =
         pieces: boolean[] | null;
       }[];
     }
-  | { type: "closeBlocked"; downloads: BlockedDownload[] };
+  | { type: "closeBlocked"; downloads: BlockedDownload[] }
+  // The clipboard held one link when the window came to the front.
+  | { type: "copiedLink"; link: string };
 
 // One method per command. Each rejects with a GrabError.
 export type Backend = {
@@ -103,5 +109,8 @@ export type Backend = {
   undoClearQueue(): Promise<void>;
   clearFinished(): Promise<void>;
   showInFolder(id: string): Promise<void>;
+  openDownload(id: string): Promise<void>;
+  // name is without its ending, which Rust keeps.
+  renameDownload(id: string, name: string): Promise<void>;
   closeApp(): Promise<void>;
 };

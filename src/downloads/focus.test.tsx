@@ -3,7 +3,7 @@
 import { act, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Download, Update } from "./contract";
-import { button, rows, show } from "./testing";
+import { bar, button, rows, show } from "./testing";
 
 const row = (name: string) =>
   rows().find((r) => r.textContent?.includes(name)) as HTMLElement;
@@ -59,16 +59,16 @@ describe("the keyboard when a row goes or changes group", () => {
     expect(document.activeElement?.closest("[data-row]")).not.toBeNull();
   });
 
-  it("goes to Add download when the last row goes", () => {
+  it("goes to the box at the top when the last row goes", () => {
     const { send, list } = show("finished");
     button(`Show in folder: ${list()[0]?.name}`).focus();
     send({ type: "list", downloads: [] });
-    expect(document.activeElement).toBe(button("Add download"));
+    expect(document.activeElement).toBe(bar());
   });
 
   it("stays put through progress while a link is typed", async () => {
     const { user, send, list } = show("running");
-    await user.click(button("Add download"));
+    await user.click(bar());
     await user.keyboard("http://exam");
     send({
       type: "progress",
@@ -83,9 +83,8 @@ describe("the keyboard when a row goes or changes group", () => {
       ],
     });
     await user.keyboard("ple.org/a");
-    const box = screen.getByLabelText("Link") as HTMLInputElement;
-    expect(box.value).toBe("http://example.org/a");
-    expect(document.activeElement).toBe(box);
+    expect(bar().value).toBe("http://example.org/a");
+    expect(document.activeElement).toBe(bar());
   });
 });
 

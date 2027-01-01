@@ -17,7 +17,9 @@ export function CloseWarning({
   return (
     <Dialog
       alert
-      title="Close Grab and lose progress?"
+      title={
+        <h2 className="font-semibold text-lg">Close Grab and lose progress?</h2>
+      }
       onDismiss={onKeepOpen}
       footer={
         <>

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AddBar, NO_LINK } from "./AddBar";
 import { AddDialog } from "./AddDialog";
 import { BottomStrip } from "./BottomStrip";
 import { createBackend } from "./backend";
@@ -7,11 +8,16 @@ import type { Backend, Download } from "./contract";
 import { DownloadList } from "./DownloadList";
 import { Empty, LoadError, Loading } from "./Placeholder";
 import { RemoveDialog } from "./RemoveDialog";
+import { RenameDialog } from "./RenameDialog";
 import { Summary } from "./Summary";
 import { useDownloads } from "./useDownloads";
 import { useNearbyFocus } from "./useNearbyFocus";
 
-type Open = { kind: "add" } | { kind: "remove"; id: string } | null;
+type Open =
+  | { kind: "add"; link: string }
+  | { kind: "remove"; id: string }
+  | { kind: "rename"; id: string }
+  | null;
 
 export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
   const [backend] = useState(() => given ?? createBackend());
@@ -19,8 +25,18 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
   const nearby = useNearbyFocus();
   const [open, setOpen] = useState<Open>(null);
 
-  const add = () => setOpen({ kind: "add" });
+  const [folder, setFolder] = useState("");
   const close = () => setOpen(null);
+
+  // Asked again after a dialog, where the folder can be changed.
+  useEffect(() => {
+    if (open === null) backend.getSaveFolder().then(setFolder, () => {});
+  }, [backend, open]);
+
+  const renamed =
+    open?.kind === "rename"
+      ? view.downloads.find((d) => d.id === open.id)
+      : undefined;
 
   // A download that finished while being asked about is no longer removable.
   const doomed =
@@ -38,15 +54,21 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
 
   return (
     <div {...nearby} className="flex h-screen flex-col overflow-hidden bg-bg">
-      {view.screen === "list" && view.downloads.length > 0 && (
-        <Summary downloads={view.downloads} onAdd={add} />
-      )}
-      <main className="min-h-0 flex-1 overflow-y-auto border-line border-t bg-panel">
+      <AddBar
+        link={view.link}
+        folder={folder}
+        onChange={view.setLink}
+        onAdd={(link) => {
+          view.setLink(NO_LINK);
+          setOpen({ kind: "add", link });
+        }}
+      />
+      <main className="min-h-0 flex-1 overflow-y-auto border-line border-t bg-panel [scrollbar-gutter:stable]">
         {view.screen === "loading" && <Loading />}
         {view.screen === "error" && <LoadError onRetry={view.reload} />}
         {view.screen === "list" &&
           (view.downloads.length === 0 ? (
-            <Empty onAdd={add} />
+            <Empty />
           ) : (
             <DownloadList
               downloads={view.downloads}
@@ -54,6 +76,8 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
                 pause: view.pause,
                 resume: view.resume,
                 show: view.show,
+                open: view.open,
+                rename: ({ id }) => setOpen({ kind: "rename", id }),
                 cancel,
               }}
               onClearQueue={view.clearQueue}
@@ -67,8 +91,14 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
         onDismiss={view.dismiss}
         onUndo={view.undoClear}
       />
+      {view.screen === "list" && (
+        <Summary downloads={view.downloads} folder={folder} />
+      )}
       {open?.kind === "add" && (
-        <AddDialog backend={backend} onDismiss={close} />
+        <AddDialog backend={backend} link={open.link} onDismiss={close} />
+      )}
+      {renamed && (
+        <RenameDialog backend={backend} download={renamed} onDismiss={close} />
       )}
       {doomed && (
         <RemoveDialog

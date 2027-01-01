@@ -29,6 +29,8 @@ export function createTauriBackend(): Backend {
     undoClearQueue: () => invoke("undo_clear_queue"),
     clearFinished: () => invoke("clear_finished"),
     showInFolder: (id) => invoke("show_in_folder", { id }),
+    openDownload: (id) => invoke("open_download", { id }),
+    renameDownload: (id, name) => invoke("rename_download", { id, name }),
     closeApp: () => invoke("close_app"),
   };
 }

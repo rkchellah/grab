@@ -45,9 +45,14 @@ export function DownloadList({
     );
   };
 
+  const unfinished: Status[] = ["running", "joining", "paused", "failed"];
+  const stopped = downloads
+    .filter((d) => unfinished.includes(d.state.status))
+    .every((d) => d.state.status === "failed");
+
   return (
     <>
-      {group("Unfinished", ["running", "joining", "paused", "failed"])}
+      {group(stopped ? "Did not finish" : "Downloading", unfinished)}
       {group("Queued", ["queued"], { label: "Clear queue", run: onClearQueue })}
       {group("Finished", ["finished"], {
         label: "Clear list",

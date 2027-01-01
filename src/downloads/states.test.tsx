@@ -3,50 +3,48 @@
 
 import { screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import { button, noButton, rows, show, text } from "./testing";
+import { bar, button, noButton, rows, show, text } from "./testing";
 
-const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
 const dialog = () => screen.getByRole("dialog");
 const alert = () => screen.getByRole("alertdialog");
 const link = () => screen.getByRole("textbox", { name: "Link" });
 
 async function addWith(url: string) {
   const view = show("together");
-  await view.user.click(button("Add download"));
-  await view.user.click(link());
+  await view.user.click(bar());
   await view.user.paste(url);
+  await view.user.keyboard("{Enter}");
   return view;
 }
 
 describe("main window", () => {
   test("empty", () => {
     show("empty");
-    expect(text()).toContain("No downloads yet");
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-    expect(button("Add download")).toBeDefined();
+    expect(text()).toContain("Nothing here yet");
+    expect(bar()).toBe(document.activeElement);
   });
 
   test("running", () => {
     show("running");
-    expect(heading()).toBe("4 downloading");
-    expect(text()).toContain("28.5 MB/s in total, 2 queued");
+    expect(text()).toContain("4 downloading \u00b7 2 waiting \u00b7 28.5 MB/s");
     expect(text()).toContain("1.8 GB of 4.8 GB");
-    expect(text()).toContain("84.2 MB so far, total size unknown");
+    expect(text()).toContain("84.2 MB so far, size unknown");
     expect(noButton("Pause: survey-photos-2026.zip")).toBe(false);
     expect(noButton("Pause: field-recordings.iso")).toBe(true);
-    expect(screen.getAllByRole("progressbar")).toHaveLength(3);
+    expect(screen.getAllByRole("progressbar")).toHaveLength(6);
   });
 
   test("paused", () => {
     show("paused");
-    expect(heading()).toBe("2 paused");
+    expect(text()).toContain("2 paused");
     expect(text()).toContain("Grab was closed before this finished");
     expect(screen.getAllByRole("button", { name: /^Resume/ })).toHaveLength(2);
   });
 
   test("failed", () => {
     show("failed");
-    expect(heading()).toBe("5 failed");
+    expect(text()).toContain("Did not finish");
+    expect(text()).toContain("5 did not finish");
     for (const reason of [
       "The file is no longer at this link.",
       "The connection was lost. Check your internet connection, then retry. The part you have is kept.",
@@ -59,13 +57,14 @@ describe("main window", () => {
     expect(noButton(/^Cancel/)).toBe(true);
   });
 
-  test("finished", () => {
+  test("finished, and a program is never offered to open", () => {
     show("finished");
-    expect(heading()).toBe("All finished");
     expect(text()).toMatch(/Today, .*Yesterday, /);
     expect(
       screen.getAllByRole("button", { name: /^Show in folder/ }),
     ).toHaveLength(3);
+    expect(noButton("Open: annual-report-2026.pdf")).toBe(false);
+    expect(noButton("Open: atlas-setup-4.2.1.exe")).toBe(true);
   });
 
   test("queue cleared", async () => {
@@ -90,7 +89,7 @@ describe("main window", () => {
 
   test("action failed", async () => {
     const { user } = show("finished");
-    await user.click(button("Show in folder: annual-report-2026.pdf"));
+    await user.click(button("Open: annual-report-2026.pdf"));
     expect(text()).toContain(
       "annual-report-2026.pdf is no longer in its folder. It may have been moved or deleted.",
     );
@@ -99,8 +98,7 @@ describe("main window", () => {
 
   test("loading", () => {
     show("loading");
-    expect(text()).toBe("Loading your downloads...");
-    expect(noButton("Add download")).toBe(true);
+    expect(text()).toContain("Loading your downloads...");
   });
 
   test("cannot load, then try again", async () => {
@@ -121,23 +119,21 @@ describe("main window", () => {
 
   test("all together", () => {
     show("together");
-    expect(heading()).toBe("1 downloading");
     expect(text()).toContain(
-      "18.4 MB/s in total, 1 paused, 1 failed, 1 queued",
+      "1 downloading \u00b7 1 paused \u00b7 1 did not finish \u00b7 1 waiting \u00b7 18.4 MB/s",
     );
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-    ).toEqual(["Unfinished", "Queued", "Finished"]);
+    ).toEqual(["Downloading", "Queued", "Finished"]);
   });
 });
 
 describe("dialogs", () => {
-  test("add: blank", async () => {
+  test("Add with an empty box opens nothing", async () => {
     const { user } = show("together");
-    await user.click(button("Add download"));
-    expect(link()).toBe(document.activeElement);
-    expect(button("Download")).toHaveProperty("disabled", true);
-    expect(dialog().textContent).toContain("C:\\Users\\You\\Downloads");
+    await user.click(button("Add"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bar()).toBe(document.activeElement);
   });
 
   test("checking", async () => {
@@ -151,7 +147,8 @@ describe("dialogs", () => {
     expect(dialog().textContent).toContain("4.8 GB from files.example.org");
     await user.click(button("Download"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(text()).toContain("2 queued");
+    expect(text()).toContain("2 waiting");
+    expect(bar().value).toBe("");
   });
 
   test("bad link", async () => {
@@ -160,7 +157,7 @@ describe("dialogs", () => {
       "There is no file at this link. Check the address and try again.",
     );
     expect(link().getAttribute("aria-invalid")).toBe("true");
-    expect(button("Check again")).toHaveProperty("disabled", false);
+    expect(button("Try again")).toHaveProperty("disabled", false);
   });
 
   test("cannot resume", async () => {
@@ -225,5 +222,68 @@ describe("dialogs", () => {
     expect(button("Keep Grab open")).toBe(document.activeElement);
     await user.click(button("Close anyway"));
     expect(closed).toBe(1);
+  });
+});
+
+describe("rename", () => {
+  const field = () =>
+    screen.getByRole("textbox", { name: "New name" }) as HTMLInputElement;
+
+  async function renaming(to: string) {
+    const view = show("finished");
+    await view.user.click(button("Rename: annual-report-2026.pdf"));
+    await view.user.keyboard(to);
+    return view;
+  }
+
+  test("changes the name and keeps the ending", async () => {
+    const { user } = await renaming("Holiday");
+    expect(field().value).toBe("Holiday");
+    expect(dialog().textContent).toContain(".pdf");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(text()).toContain("Holiday.pdf");
+  });
+
+  test.each([
+    ["taken", "There is already a file with this name in the folder."],
+    ["a:b", "Windows does not allow this name."],
+  ])("%s is refused until the name changes", async (name, reason) => {
+    const { user } = await renaming(`${name}{Enter}`);
+    expect(screen.getByRole("alert").textContent).toContain(reason);
+    expect(button("Rename")).toHaveProperty("disabled", true);
+    await user.type(field(), "x");
+    expect(button("Rename")).toHaveProperty("disabled", false);
+  });
+});
+
+describe("a copied link", () => {
+  const LINK = "https://example.com/a.zip";
+
+  test("fills the box, says so, and looks nothing up", async () => {
+    let checks = 0;
+    const { user, send } = show("empty", {
+      checkLink: () => {
+        checks++;
+        return new Promise(() => {});
+      },
+    });
+    send({ type: "copiedLink", link: LINK });
+    expect(bar().value).toBe(LINK);
+    expect(text()).toContain("From your clipboard");
+    expect(checks).toBe(0);
+    await user.keyboard("{Enter}");
+    expect(checks).toBe(1);
+  });
+
+  test("never replaces what was typed", async () => {
+    const { user, send } = show("empty");
+    await user.keyboard("https://example.com/mine");
+    send({ type: "copiedLink", link: LINK });
+    expect(bar().value).toBe("https://example.com/mine");
+    await user.click(button("Clear the link"));
+    expect(bar().value).toBe("");
+    send({ type: "copiedLink", link: LINK });
+    expect(bar().value).toBe(LINK);
   });
 });

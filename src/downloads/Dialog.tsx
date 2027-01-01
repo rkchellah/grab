@@ -7,16 +7,14 @@ import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 export function Dialog({
   title,
   alert = false,
-  tight = false,
   onDismiss,
   onSubmit,
   children,
   footer,
 }: {
-  title: string;
+  // The heading. Text, or text with a line under it.
+  title: ReactNode;
   alert?: boolean;
-  // Less space between the parts, for a dialog with much in it.
-  tight?: boolean;
   onDismiss(): void;
   onSubmit?(): void;
   children: ReactNode;
@@ -51,7 +49,7 @@ export function Dialog({
       }}
       // The buttons stay in view; only the part above them scrolls. `open:flex`,
       // because plain `flex` would also show a closed dialog.
-      className="m-auto max-h-[calc(100%-40px)] w-[calc(100%-40px)] max-w-[520px] flex-col overflow-hidden open:flex rounded-lg border border-line bg-panel text-ink shadow-xl backdrop:bg-scrim"
+      className="m-auto max-h-[calc(100%-40px)] w-[calc(100%-40px)] max-w-[480px] flex-col overflow-hidden open:flex rounded-lg border border-line bg-raised text-ink shadow-xl backdrop:bg-scrim"
     >
       <form
         noValidate
@@ -61,15 +59,13 @@ export function Dialog({
           onSubmit?.();
         }}
       >
-        <div
-          className={`grid min-h-0 overflow-y-auto px-[22px] ${tight ? "gap-3 py-4" : "gap-4 py-5"}`}
-        >
-          <h2 id={titleId} className="font-display font-semibold text-lg">
+        <div className="grid min-h-0 gap-3 overflow-y-auto px-[22px] py-[18px] [scrollbar-gutter:stable_both-edges]">
+          <div id={titleId} className="font-display [overflow-wrap:anywhere]">
             {title}
-          </h2>
+          </div>
           {children}
         </div>
-        <div className="flex shrink-0 justify-end gap-2 border-line border-t bg-bg px-[22px] py-3.5">
+        <div className="flex shrink-0 justify-end gap-2 border-line border-t px-[22px] py-3">
           {footer}
         </div>
       </form>

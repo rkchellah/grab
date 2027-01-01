@@ -7,5 +7,7 @@ afterEach(cleanup);
 
 test("the window shows the downloads", () => {
   render(<App />);
-  expect(screen.getByRole("button", { name: "Add download" })).toBeDefined();
+  expect(
+    screen.getByRole("textbox", { name: "Link to download" }),
+  ).toBeDefined();
 });

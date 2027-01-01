@@ -17,7 +17,9 @@ export function RemoveDialog({
   return (
     <Dialog
       alert
-      title={`${verb} this download?`}
+      title={
+        <h2 className="font-semibold text-lg">{`${verb} this download?`}</h2>
+      }
       onDismiss={onKeep}
       footer={
         <>

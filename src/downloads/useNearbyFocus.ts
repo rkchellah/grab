@@ -71,7 +71,7 @@ export function useNearbyFocus() {
     ];
     const target = list.length
       ? wanted.find((element) => element && inView(element))
-      : root.current?.querySelector<HTMLElement>("main button");
+      : root.current?.querySelector<HTMLElement>("form input");
     // The list must stay where the person scrolled it (BUG-0007).
     target?.focus({ preventScroll: true });
   });

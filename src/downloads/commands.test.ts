@@ -34,6 +34,8 @@ describe("the real backend", () => {
     await backend.undoClearQueue();
     await backend.clearFinished();
     await backend.showInFolder("d4");
+    await backend.openDownload("d5");
+    await backend.renameDownload("d6", "Holiday");
     await backend.closeApp();
 
     expect(sent.map((s) => [s.command, s.args])).toEqual([
@@ -48,6 +50,8 @@ describe("the real backend", () => {
       ["undo_clear_queue", undefined],
       ["clear_finished", undefined],
       ["show_in_folder", { id: "d4" }],
+      ["open_download", { id: "d5" }],
+      ["rename_download", { id: "d6", name: "Holiday" }],
       ["close_app", undefined],
     ]);
   });
