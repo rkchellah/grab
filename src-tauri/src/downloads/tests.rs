@@ -1546,3 +1546,30 @@ fn undo_while_a_link_is_being_checked_does_not_strand_the_download() {
         core.shutdown().await;
     });
 }
+
+/// SQLite's file change counter, which goes up once for each write.
+/// https://www.sqlite.org/fileformat2.html#file_change_counter
+fn writes(folder: &Folder) -> u32 {
+    let database = fs::read(folder.database()).unwrap();
+    u32::from_be_bytes(database[24..28].try_into().unwrap())
+}
+
+#[test]
+fn running_downloads_are_not_written_on_every_tick() {
+    block_on(async {
+        let (server, folder) = (Server::new(16 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(500));
+        let core = core(&folder);
+        for number in 1..=3 {
+            start(&core, server.link(&format!("{number}.bin"))).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = writes(&folder);
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let count = writes(&folder) - before;
+        assert_eq!(letters(&list(&core).await), "rrr");
+        // Two or three of the saves made every five seconds, three rows each.
+        assert!((3..=9).contains(&count), "{count} writes in 10 s");
+        core.shutdown().await;
+    });
+}

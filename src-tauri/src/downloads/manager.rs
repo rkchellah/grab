@@ -107,7 +107,14 @@ impl Job {
             temporary: self.temporary.clone(),
             facts: self.facts.clone(),
             received: self.received,
-            state: self.state.clone(),
+            // The speed is not saved. Left in, it would make every tick look
+            // like a change worth writing.
+            state: match self.state {
+                DownloadState::Running { .. } => DownloadState::Running {
+                    bytes_per_second: 0,
+                },
+                ref state => state.clone(),
+            },
             start_over: self.start_over,
             downloaded: self.downloaded,
         }
