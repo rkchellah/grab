@@ -1,6 +1,12 @@
 // Holds what the screens show, and sends the commands. No download logic.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Backend, BlockedDownload, Download, Update } from "./contract";
+import {
+  type Backend,
+  type BlockedDownload,
+  type Download,
+  isActive,
+  type Update,
+} from "./contract";
 import { commandErrorText, TOO_LATE_TO_UNDO, toGrabError } from "./wording";
 
 type Screen = "loading" | "error" | "list";
@@ -46,12 +52,7 @@ export function useDownloads(backend: Backend) {
           // The close warning only keeps downloads that are still running.
           setBlocked((before) =>
             before.filter((b) =>
-              update.downloads.some(
-                (d) =>
-                  d.id === b.id &&
-                  (d.state.status === "running" ||
-                    d.state.status === "joining"),
-              ),
+              update.downloads.some((d) => d.id === b.id && isActive(d)),
             ),
           );
         } else if (update.type === "progress") {

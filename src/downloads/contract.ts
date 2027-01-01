@@ -54,6 +54,10 @@ export type Download = {
     | { status: "finished"; finishedAt: number };
 };
 
+/** Taking up one of the running places: downloading, or joining a video. */
+export const isActive = ({ state }: Download): boolean =>
+  state.status === "running" || state.status === "joining";
+
 export type LinkCheck = {
   checkId: string;
   name: string;

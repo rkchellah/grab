@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Backend, Choice, LinkCheck } from "./contract";
 import { Dialog } from "./Dialog";
 import { formatSize } from "./format";
+import { CannotPause, NameTaken } from "./Notes";
 import { Sweep } from "./Pieces";
 import { mainButton, plainButton } from "./styles";
 import { VideoFound } from "./VideoFound";
@@ -44,18 +45,8 @@ function Found({ check }: { check: LinkCheck }) {
       <p className="mt-0.5 text-[13px] text-soft">
         {size} from {check.host}
       </p>
-      {!check.canResume && (
-        <p className="mt-2">
-          This server does not support pausing. If the download stops, it has to
-          start again.
-        </p>
-      )}
-      {check.takenName !== null && (
-        <p className="mt-2">
-          You already have {check.takenName} in this folder, so this one gets a
-          number.
-        </p>
-      )}
+      {!check.canResume && <CannotPause />}
+      {check.takenName !== null && <NameTaken name={check.takenName} />}
     </div>
   );
 }

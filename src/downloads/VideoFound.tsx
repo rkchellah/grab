@@ -1,6 +1,7 @@
 // A video that has been looked up: what it is, and what to save.
 import type { Choice, LinkCheck, VideoCheck } from "./contract";
 import { formatLength, formatSize } from "./format";
+import { CannotPause, NameTaken } from "./Notes";
 
 type Option = VideoCheck["choices"][number];
 
@@ -28,6 +29,8 @@ export function VideoFound({
   picked: Choice | undefined;
   onPick(choice: Choice): void;
 }) {
+  // Rust shortens a long name and does not say so. A name much shorter than
+  // the title it came from was shortened.
   const stem = check.name.replace(/\.[^.]*$/, "");
   const shortened = video.title.length - stem.length > 20;
   const from =
@@ -58,17 +61,9 @@ export function VideoFound({
             This link is part of a playlist. Grab will download only this video.
           </p>
         )}
-        {!check.canResume && (
-          <p className="mt-2">
-            This website does not support pausing. If the download stops, it has
-            to start again.
-          </p>
-        )}
-        {numbered && (
-          <p className="mt-2">
-            You already have {check.takenName} in this folder, so this one gets
-            a number.
-          </p>
+        {!check.canResume && <CannotPause />}
+        {numbered && check.takenName !== null && (
+          <NameTaken name={check.takenName} />
         )}
       </div>
       <fieldset className="grid min-w-0 gap-0.5">

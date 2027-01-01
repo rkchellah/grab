@@ -49,7 +49,8 @@ export function Dialog({
       onClose={(event) => {
         if (!event.currentTarget.open) onDismiss();
       }}
-      // The buttons stay in view; only the part above them scrolls.
+      // The buttons stay in view; only the part above them scrolls. `open:flex`,
+      // because plain `flex` would also show a closed dialog.
       className="m-auto max-h-[calc(100%-40px)] w-[calc(100%-40px)] max-w-[520px] flex-col overflow-hidden open:flex rounded-lg border border-line bg-panel text-ink shadow-xl backdrop:bg-scrim"
     >
       <form
