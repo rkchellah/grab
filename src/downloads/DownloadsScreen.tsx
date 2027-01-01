@@ -9,12 +9,14 @@ import { Empty, LoadError, Loading } from "./Placeholder";
 import { RemoveDialog } from "./RemoveDialog";
 import { Summary } from "./Summary";
 import { useDownloads } from "./useDownloads";
+import { useNearbyFocus } from "./useNearbyFocus";
 
 type Open = { kind: "add" } | { kind: "remove"; id: string } | null;
 
 export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
   const [backend] = useState(() => given ?? createBackend());
   const view = useDownloads(backend);
+  const nearby = useNearbyFocus();
   const [open, setOpen] = useState<Open>(null);
 
   const add = () => setOpen({ kind: "add" });
@@ -35,7 +37,7 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-bg">
+    <div {...nearby} className="flex h-screen flex-col overflow-hidden bg-bg">
       {view.screen === "list" && view.downloads.length > 0 && (
         <Summary downloads={view.downloads} onAdd={add} />
       )}
