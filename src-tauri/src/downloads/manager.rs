@@ -698,8 +698,11 @@ impl Manager {
             return;
         }
         self.jobs[index].checking = false;
-        // A cleared download starts nothing. It is asked about again.
-        if self.jobs[index].cleared {
+        // A cleared download starts nothing. Nor does one that Undo brought
+        // back after its slot had gone to another: it waits. Either way the
+        // server is asked again when its turn comes.
+        if self.jobs[index].cleared || self.active() >= SLOTS {
+            self.send_list();
             return;
         }
         match facts {

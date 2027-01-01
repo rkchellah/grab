@@ -1573,3 +1573,40 @@ fn running_downloads_are_not_written_on_every_tick() {
         core.shutdown().await;
     });
 }
+
+#[test]
+fn undo_never_leaves_more_than_three_running() {
+    block_on(async {
+        let (server, folder) = (Server::new(16 * MIB), Folder::new());
+        let core = core(&folder);
+        let check = core.check_link(server.link("3.bin")).await.unwrap();
+        server.set(|s| s.status = 500);
+        core.add(check.check_id).await.unwrap();
+        let third = failed(&core).await.0.id;
+
+        server.set(|s| {
+            s.status = 200;
+            s.slow = Duration::from_millis(250);
+        });
+        start(&core, server.link("1.bin")).await;
+        start(&core, server.link("2.bin")).await;
+        let fourth = core.check_link(server.link("4.bin")).await.unwrap();
+
+        server.set(|s| s.late = Duration::from_secs(3));
+        core.resume(third).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(core.clear_queue().await.unwrap().removed, 1);
+        server.set(|s| s.late = Duration::ZERO);
+        core.add(fourth.check_id).await.unwrap();
+        core.undo_clear_queue().await.unwrap();
+
+        let answered = Instant::now();
+        while answered.elapsed() < Duration::from_secs(4) {
+            let now = letters(&list(&core).await);
+            assert_eq!(now, "qrrr", "the one brought back must wait");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        all_finished(&core, &server, &folder, 4).await;
+        core.shutdown().await;
+    });
+}
