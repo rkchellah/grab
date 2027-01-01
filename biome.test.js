@@ -41,6 +41,17 @@ const cases = [
   ["src/settings", "../downloads", "rejected"],
   ["src/shared", "react", "allowed"],
   ["src/shared", "../downloads", "rejected"],
+  ["src", "@tauri-apps/api/app", "allowed"],
+  ["src/app", "./downloads/badge", "allowed"],
+  ["src/app", "@tauri-apps/api/app", "allowed"],
+  ["src/downloads", "@tauri-apps/api/app", "allowed"],
+  ["src/downloads", "./media", "allowed"],
+  ["src/downloads", "./shared/row", "allowed"],
+  ["src/downloads", "./../media", "rejected"],
+  ["src/downloads", "./../shared/button", "rejected"],
+  ["src/app", "./../downloads/queue", "rejected"],
+  ["src/shared", "@tauri-apps/api/app", "allowed"],
+  ["src/shared", "./settings", "allowed"],
 ];
 
 let folder;

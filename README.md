@@ -8,6 +8,7 @@ Status: an empty window. Downloading is not built yet.
 
 - Windows 10 or 11
 - Node.js 26 and npm
+- rustup, which installs Rust: `winget install Rustlang.Rustup`
 - Rust, stable, GNU version: `rustup default stable-x86_64-pc-windows-gnu`
 - MinGW: `winget install BrechtSanders.WinLibs.POSIX.MSVCRT`
 
@@ -20,7 +21,7 @@ Open a new terminal after installing them. Visual Studio is not needed.
 | `npm ci` | Installs the packages |
 | `npm run tauri dev` | Opens the app and reloads it as you edit |
 | `npm run tauri build` | Builds `src-tauri/target/release/grab.exe` |
-| `npm run verify` | Runs every check: types, lint, format and tests |
+| `npm run verify` | Runs every check: types, lint, format, tests and the front-end build |
 
 ## Read more
 

@@ -12,22 +12,35 @@ fn context() -> tauri::Context {
 #[cfg(test)]
 mod tests {
     use super::context;
+    use tauri::utils::config::DisabledCspModificationKind;
 
+    /// Compares the whole policy, so any change to it also has to be made here.
     #[test]
-    fn content_security_policy_is_strict() {
+    fn content_security_policy_is_unchanged() {
         let context = context();
-        let policy = context
-            .config()
-            .app
-            .security
-            .csp
-            .as_ref()
-            .expect("tauri.conf.json must set a content security policy")
-            .to_string();
+        let security = &context.config().app.security;
 
-        assert!(policy.contains("default-src 'none'"), "{policy}");
-        assert!(policy.contains("script-src 'self';"), "{policy}");
-        assert!(!policy.contains("unsafe"), "{policy}");
-        assert!(!policy.contains('*'), "{policy}");
+        assert_eq!(
+            security.csp.as_ref().map(ToString::to_string).as_deref(),
+            Some(concat!(
+                "default-src 'none'; ",
+                "script-src 'self'; ",
+                "style-src 'self'; ",
+                "img-src 'self'; ",
+                "font-src 'self'; ",
+                "connect-src ipc: http://ipc.localhost; ",
+                "base-uri 'none'; ",
+                "form-action 'none'; ",
+                "object-src 'none'",
+            )),
+        );
+        assert!(security.dev_csp.is_none(), "devCsp replaces csp in dev");
+        assert!(
+            matches!(
+                security.dangerous_disable_asset_csp_modification,
+                DisabledCspModificationKind::Flag(false)
+            ),
+            "Tauri must be able to add its script hashes to the policy"
+        );
     }
 }

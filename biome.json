@@ -36,7 +36,8 @@
                   "**/media/**",
                   "**/browser/**",
                   "**/settings/**",
-                  "**/shared/**"
+                  "**/shared/**",
+                  "!@tauri-apps/**"
                 ],
                 "message": "Import a vertical through its index.ts, not a file inside it."
               }
@@ -47,6 +48,39 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["src/app/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "includes": ["src/downloads/**"],
       "linter": {
@@ -63,7 +97,9 @@
                       "**/media/**",
                       "**/browser/**",
                       "**/settings/**",
-                      "**/shared/**"
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
@@ -72,9 +108,15 @@
                       "**/app",
                       "**/media",
                       "**/browser",
-                      "**/settings"
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "downloads may import only from: shared."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
                   }
                 ]
               }
@@ -99,13 +141,25 @@
                       "**/media/**",
                       "**/browser/**",
                       "**/settings/**",
-                      "**/shared/**"
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
                   {
-                    "group": ["**/app", "**/browser", "**/settings"],
+                    "group": [
+                      "**/app",
+                      "**/browser",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
                     "message": "media may import only from: shared, downloads."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
                   }
                 ]
               }
@@ -130,13 +184,25 @@
                       "**/media/**",
                       "**/browser/**",
                       "**/settings/**",
-                      "**/shared/**"
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
                   {
-                    "group": ["**/app", "**/media", "**/settings"],
+                    "group": [
+                      "**/app",
+                      "**/media",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
                     "message": "browser may import only from: shared, downloads."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
                   }
                 ]
               }
@@ -161,7 +227,9 @@
                       "**/media/**",
                       "**/browser/**",
                       "**/settings/**",
-                      "**/shared/**"
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
@@ -170,9 +238,15 @@
                       "**/app",
                       "**/downloads",
                       "**/media",
-                      "**/browser"
+                      "**/browser",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "settings may import only from: shared."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
                   }
                 ]
               }
@@ -197,7 +271,9 @@
                       "**/media/**",
                       "**/browser/**",
                       "**/settings/**",
-                      "**/shared/**"
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "Import a vertical through its index.ts, not a file inside it."
                   },
@@ -207,9 +283,15 @@
                       "**/downloads",
                       "**/media",
                       "**/browser",
-                      "**/settings"
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
                     ],
                     "message": "shared may not import from any vertical."
+                  },
+                  {
+                    "group": ["./../**"],
+                    "message": "Write ../ instead of ./../ so the import rules can check it."
                   }
                 ]
               }
