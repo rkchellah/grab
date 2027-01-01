@@ -78,7 +78,7 @@ function failureReason(download: Download, error: GrabError): string {
       return "The website refused access. This file may need you to sign in on the website first.";
     case "network":
       return download.canResume
-        ? "No internet connection. Check your network, then retry."
+        ? "The connection was lost. Check your internet connection, then retry."
         : "The connection was lost.";
     case "server":
       return "The website had a problem. Wait a while, then retry.";

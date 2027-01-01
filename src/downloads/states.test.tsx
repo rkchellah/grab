@@ -49,7 +49,7 @@ describe("main window", () => {
     expect(heading()).toBe("5 failed");
     for (const reason of [
       "The file is no longer at this link.",
-      "No internet connection. Check your network, then retry. The part you have is kept.",
+      "The connection was lost. Check your internet connection, then retry. The part you have is kept.",
       "Drive C: is full. Free at least 2.3 GB, then retry. The part you have is kept.",
       "The connection was lost. This server cannot resume, so Retry starts again from zero.",
       "The website refused access.",
