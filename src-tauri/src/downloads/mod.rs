@@ -29,6 +29,8 @@ pub use error::GrabError;
 use link::{Facts, Target};
 use manager::{Manager, Message, Sink};
 use model::{Cleared, LinkCheck};
+#[cfg(test)]
+pub use model::{Download, DownloadState, Update};
 use store::Store;
 pub use video::{
     Boxed, Choice, Found, Offer, Progress as VideoProgress, Request, Shared, VideoHelper,
@@ -92,7 +94,7 @@ impl Core {
         answer.await.map_err(gone)?
     }
 
-    async fn watch(&self, sink: Sink) -> Result<(), GrabError> {
+    pub(crate) async fn watch(&self, sink: Sink) -> Result<(), GrabError> {
         self.ask(|reply| Message::Watch(sink, reply)).await
     }
 
@@ -105,7 +107,7 @@ impl Core {
     }
 
     /// A new check stops the one before it, whose screen no longer wants it.
-    async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
+    pub(crate) async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
         let (newest, mut replaced) = oneshot::channel();
         *self.checking.lock().unwrap_or_else(PoisonError::into_inner) = Some(newest);
 
@@ -148,19 +150,19 @@ impl Core {
         Ok((facts, Some(found)))
     }
 
-    async fn add(&self, check: String, choice: Option<Choice>) -> Result<(), GrabError> {
+    pub(crate) async fn add(&self, check: String, choice: Option<Choice>) -> Result<(), GrabError> {
         self.ask(|reply| Message::Add(check, choice, reply)).await
     }
 
-    async fn pause(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn pause(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Pause(id, reply)).await
     }
 
-    async fn resume(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn resume(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Resume(id, reply)).await
     }
 
-    async fn remove(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn remove(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Remove(id, reply)).await
     }
 
