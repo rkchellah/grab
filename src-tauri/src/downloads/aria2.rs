@@ -10,20 +10,12 @@ use std::time::Duration;
 
 use reqwest::Client;
 use serde_json::{Value, json};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::time::{sleep, timeout};
 
+use super::GrabError;
 use super::link::AGENT;
-use super::{GrabError, random_hex};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const PROXY_VARIABLES: [&str; 5] = [
-    "http_proxy",
-    "https_proxy",
-    "ftp_proxy",
-    "all_proxy",
-    "no_proxy",
-];
+use crate::shared::{process, random_hex};
 
 pub struct Aria2 {
     child: Child,
@@ -87,9 +79,9 @@ impl Aria2 {
             .and_then(|listener| listener.local_addr())
             .map_err(|_| GrabError::Engine)?
             .port();
-        let secret = random_hex(32)?;
+        let secret = random_hex(32).ok_or(GrabError::Engine)?;
 
-        let mut command = Command::new(program);
+        let mut command = process::command(program);
         command
             .arg("--enable-rpc=true")
             .arg("--rpc-listen-all=false")
@@ -115,15 +107,8 @@ impl Aria2 {
             .arg("--connect-timeout=15")
             .arg("--timeout=30")
             .arg("--quiet=true")
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .kill_on_drop(true);
-        for variable in PROXY_VARIABLES {
-            // Windows ignores the case of variable names.
-            command.env_remove(variable);
-        }
+            .stderr(Stdio::null());
 
         let child = command.spawn().map_err(|_| GrabError::Engine)?;
         let client = Client::builder()

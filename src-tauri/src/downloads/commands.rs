@@ -5,7 +5,7 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use super::model::{Cleared, LinkCheck, Update};
-use super::{Core, GrabError};
+use super::{Choice, Core, GrabError};
 
 #[tauri::command]
 pub async fn watch_downloads(
@@ -53,8 +53,12 @@ pub async fn check_link(core: State<'_, Core>, link: String) -> Result<LinkCheck
 }
 
 #[tauri::command]
-pub async fn add_download(core: State<'_, Core>, check_id: String) -> Result<(), GrabError> {
-    core.add(check_id).await
+pub async fn add_download(
+    core: State<'_, Core>,
+    check_id: String,
+    choice: Option<Choice>,
+) -> Result<(), GrabError> {
+    core.add(check_id, choice).await
 }
 
 #[tauri::command]

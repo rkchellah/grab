@@ -5,14 +5,14 @@ use std::path::{Component, Path};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row as SqlRow, params};
 
-use super::model::{DownloadState, PauseReason};
-use super::{GrabError, link::Facts};
+use super::model::{Chosen, DownloadState, PauseReason};
+use super::{Choice, GrabError, link::Facts};
 
 /// The number of the newest migration, kept in `user_version`.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// The first migration.
-const TABLES: &str = "
+pub(super) const TABLES: &str = "
 CREATE TABLE downloads (
     id TEXT PRIMARY KEY NOT NULL,
     position INTEGER NOT NULL,
@@ -41,6 +41,13 @@ CREATE TABLE settings (
 PRAGMA user_version = 1;
 ";
 
+/// The second migration: videos. `choice` is null for a file.
+const VIDEOS: &str = "
+ALTER TABLE downloads ADD COLUMN choice TEXT;
+ALTER TABLE downloads ADD COLUMN height INTEGER;
+PRAGMA user_version = 2;
+";
+
 /// One download as it is saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -57,6 +64,7 @@ pub struct Record {
     pub state: DownloadState,
     pub start_over: bool,
     pub downloaded: bool,
+    pub video: Option<Chosen>,
 }
 
 pub struct Store {
@@ -72,10 +80,15 @@ impl Store {
         // file. https://www.sqlite.org/pragma.html#pragma_secure_delete
         connection.pragma_update(None, "secure_delete", true)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => connection.execute_batch(&format!("BEGIN;{TABLES}COMMIT;"))?,
-            VERSION => {}
+        let missing = match version {
+            0 => format!("{TABLES}{VIDEOS}"),
+            1 => VIDEOS.to_string(),
+            VERSION => String::new(),
             _ => return Err(rusqlite::Error::InvalidQuery),
+        };
+        // All or nothing, so that no file is left half changed.
+        if !missing.is_empty() {
+            connection.execute_batch(&format!("BEGIN;{missing}COMMIT;"))?;
         }
         Ok(Store { connection })
     }
@@ -85,7 +98,7 @@ impl Store {
         let mut query = self.connection.prepare(
             "SELECT id, position, link, host, folder, name, server_name, temporary,
                     total_bytes, received_bytes, can_resume, etag, modified,
-                    status, error, start_over, downloaded, finished_at
+                    status, error, start_over, downloaded, finished_at, choice, height
              FROM downloads ORDER BY position",
         )?;
         query.query_map([], record)?.collect()
@@ -94,7 +107,7 @@ impl Store {
     pub fn save(&self, record: &Record) -> rusqlite::Result<()> {
         let (status, error, finished_at) = match &record.state {
             DownloadState::Queued => ("queued", None, None),
-            DownloadState::Running { .. } => ("running", None, None),
+            DownloadState::Running { .. } | DownloadState::Joining => ("running", None, None),
             DownloadState::Paused { .. } => ("paused", None, None),
             DownloadState::Failed { error } => ("failed", serde_json::to_string(error).ok(), None),
             DownloadState::Finished { finished_at } => ("finished", None, Some(*finished_at)),
@@ -103,9 +116,9 @@ impl Store {
         self.connection.execute(
             "INSERT OR REPLACE INTO downloads (id, position, link, host, folder, name,
                  server_name, temporary, total_bytes, received_bytes, can_resume, etag,
-                 modified, status, error, start_over, downloaded, finished_at)
+                 modified, status, error, start_over, downloaded, finished_at, choice, height)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18)",
+                 ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 record.id,
                 record.position,
@@ -125,6 +138,8 @@ impl Store {
                 record.start_over,
                 record.downloaded,
                 finished_at.map(signed),
+                record.video.and_then(|video| choice_text(video.choice)),
+                record.video.and_then(|video| video.height),
             ],
         )?;
         Ok(())
@@ -168,6 +183,12 @@ fn invalid(column: usize) -> rusqlite::Error {
     rusqlite::Error::InvalidColumnType(column, "value".to_string(), Type::Text)
 }
 
+/// The word the screens use, which serde already knows.
+fn choice_text(choice: Choice) -> Option<String> {
+    let value = serde_json::to_value(choice).ok()?;
+    value.as_str().map(str::to_string)
+}
+
 /// A name that stays inside its folder.
 fn is_file_name(name: &str) -> bool {
     let mut parts = Path::new(name).components();
@@ -208,6 +229,13 @@ fn record(row: &SqlRow) -> rusqlite::Result<Record> {
         },
         _ => return Err(invalid(13)),
     };
+    let video = match row.get::<_, Option<String>>(18)? {
+        Some(text) => Some(Chosen {
+            choice: serde_json::from_value(text.into()).map_err(|_| invalid(18))?,
+            height: row.get(19)?,
+        }),
+        None => None,
+    };
     Ok(Record {
         id: row.get(0)?,
         position: row.get(1)?,
@@ -227,5 +255,6 @@ fn record(row: &SqlRow) -> rusqlite::Result<Record> {
         state,
         start_over: row.get(15)?,
         downloaded: row.get(16)?,
+        video,
     })
 }

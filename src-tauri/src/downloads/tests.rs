@@ -1,10 +1,11 @@
 //! The download core against the real aria2 and a small server on this PC.
-//! Run `npm run fetch:aria2` first.
+//! Run `npm run fetch:programs` first.
 
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,42 +15,8 @@ use tauri::async_runtime::block_on;
 use super::manager::Message;
 use super::model::{Download, DownloadState, PauseReason, Update};
 use super::store::{Record, Store};
-use super::{Core, GrabError, random_hex};
-
-/// A temporary folder, removed afterwards.
-pub struct Folder {
-    pub path: PathBuf,
-}
-
-impl Folder {
-    /// Where this test keeps its download list: beside the folder, so that the
-    /// folder holds only downloads.
-    pub fn database(&self) -> PathBuf {
-        self.path.with_extension("db")
-    }
-
-    pub fn new() -> Folder {
-        let path = std::env::temp_dir().join(format!("grab-test-{}", random_hex(8).unwrap()));
-        fs::create_dir(&path).unwrap();
-        Folder { path }
-    }
-
-    fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(&self.path)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-        let _ = fs::remove_file(self.database());
-    }
-}
+use super::{Boxed, Choice, Core, Found, GrabError, Offer, Request, Shared, VideoHelper};
+use crate::shared::testing::Folder;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Cut {
@@ -74,6 +41,8 @@ struct Served {
     cut: Cut,
     /// Answers every request with a sign-in page, as public Wi-Fi does.
     login: bool,
+    /// The `Content-Type`, when there is one.
+    kind: Option<&'static str>,
     /// Wait before answering, to act while a link is being checked.
     late: Duration,
     /// Pause after each 32 KiB, to leave time to act on a running download.
@@ -100,6 +69,7 @@ impl Server {
             cut: Cut::None,
             login: false,
             late: Duration::ZERO,
+            kind: None,
             slow: Duration::ZERO,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -156,9 +126,15 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
         let _ = stream.read_exact(&mut byte);
     }
     thread::sleep(now.late);
+    if request.starts_with("get /moved ") {
+        let _ = stream.write_all(
+            b"HTTP/1.1 302 Found\r\nLocation: /here\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
     if now.login {
         let _ = stream
-            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>please log in</html>");
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>please log in</html>");
         return;
     }
     if now.status != 200 {
@@ -199,6 +175,9 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
         Cut::Chunked => head.push_str("Transfer-Encoding: chunked\r\n"),
         _ => head.push_str(&format!("Content-Length: {}\r\n", last - first)),
     }
+    if let Some(kind) = now.kind {
+        head.push_str(&format!("Content-Type: {kind}\r\n"));
+    }
     if let Some(disposition) = now.disposition {
         head.push_str(&format!("Content-Disposition: {disposition}\r\n"));
     }
@@ -236,12 +215,12 @@ const MIB: usize = 1024 * 1024;
 
 fn aria2() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries/aria2c.exe");
-    assert!(path.is_file(), "run `npm run fetch:aria2` first");
+    assert!(path.is_file(), "run `npm run fetch:programs` first");
     path
 }
 
 fn core(folder: &Folder) -> Core {
-    Core::new(aria2(), folder.path.clone(), &folder.database()).unwrap()
+    with_videos(folder, Arc::new(FakeVideos::default()))
 }
 
 async fn list(core: &Core) -> Vec<Download> {
@@ -296,7 +275,7 @@ async fn part_way(core: &Core) -> Download {
 
 async fn start(core: &Core, link: String) -> super::model::LinkCheck {
     let check = core.check_link(link).await.unwrap();
-    core.add(check.check_id.clone()).await.unwrap();
+    core.add(check.check_id.clone(), None).await.unwrap();
     check
 }
 
@@ -487,7 +466,7 @@ fn refusals_and_bad_links_say_why() {
             server.set(|s| s.status = 200);
             let check = core.check_link(server.link("a")).await.unwrap();
             server.set(|s| s.status = status);
-            core.add(check.check_id).await.unwrap();
+            core.add(check.check_id, None).await.unwrap();
             let (download, found) = failed(&core).await;
             assert_eq!(found, error, "for {status}");
             core.remove(download.id).await.unwrap();
@@ -641,9 +620,12 @@ fn a_folder_too_long_for_aria2_or_gone_cannot_be_written() {
             .await
             .unwrap();
         let check = core.check_link(server.link("a.bin")).await.unwrap();
-        assert_eq!(core.add(check.check_id).await, Err(GrabError::CannotWrite));
         assert_eq!(
-            core.add("no such check".to_string()).await,
+            core.add(check.check_id, None).await,
+            Err(GrabError::CannotWrite)
+        );
+        assert_eq!(
+            core.add("no such check".to_string(), None).await,
             Err(GrabError::OutOfDate)
         );
         core.shutdown().await;
@@ -671,10 +653,14 @@ fn a_missing_or_stopped_aria2_is_reported_and_replaced() {
             folder.path.join("none.exe"),
             folder.path.clone(),
             &spare.database(),
+            Arc::new(FakeVideos::default()),
         )
         .unwrap();
         let check = missing.check_link(server.link("a.bin")).await.unwrap();
-        assert_eq!(missing.add(check.check_id).await, Err(GrabError::Engine));
+        assert_eq!(
+            missing.add(check.check_id, None).await,
+            Err(GrabError::Engine)
+        );
 
         server.set(|s| s.slow = Duration::from_millis(60));
         let core = core(&folder);
@@ -745,6 +731,7 @@ fn closing_warns_only_about_what_cannot_be_resumed() {
 #[test]
 fn updates_have_the_shape_in_the_contract() {
     let download = Download {
+        video: None,
         id: "1".into(),
         name: "a".into(),
         host: "h".into(),
@@ -763,8 +750,28 @@ fn updates_have_the_shape_in_the_contract() {
         serde_json::json!({ "type": "list", "downloads": [{
             "id": "1", "name": "a", "host": "h", "totalBytes": null,
             "receivedBytes": 2, "canResume": true, "pieces": null,
+            "video": null,
             "state": { "status": "finished", "finishedAt": 3 },
         }] })
+    );
+    // The shapes under "Videos" in the contract.
+    let json = |value| serde_json::to_value(value).unwrap();
+    assert_eq!(
+        serde_json::to_value(page()).unwrap()["choices"][1],
+        serde_json::json!({ "choice": "sound", "height": null, "totalBytes": null })
+    );
+    assert!(serde_json::to_value(page()).unwrap()["inPlaylist"] == false);
+    assert_eq!(
+        serde_json::to_value(DownloadState::Joining).unwrap(),
+        serde_json::json!({ "status": "joining" })
+    );
+    assert_eq!(
+        json(GrabError::RobotCheck),
+        serde_json::json!({ "kind": "robotCheck" })
+    );
+    assert_eq!(
+        json(GrabError::VideoHelper),
+        serde_json::json!({ "kind": "videoHelper" })
     );
     let full = GrabError::DiskFull {
         drive: "C:".into(),
@@ -930,7 +937,7 @@ fn the_screens_hear_that_a_refusal_is_being_checked() {
         let check = core.check_link(server.link("a")).await.unwrap();
         server.set(|s| s.status = 403);
         let receive = updates(&core).await;
-        core.add(check.check_id).await.unwrap();
+        core.add(check.check_id, None).await.unwrap();
 
         let start = Instant::now();
         let mut queued = false;
@@ -958,7 +965,13 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
         server.set(|s| s.slow = Duration::from_millis(60));
         let program = programs.path.join("aria2c.exe");
         fs::copy(aria2(), &program).unwrap();
-        let core = Core::new(program.clone(), folder.path.clone(), &folder.database()).unwrap();
+        let core = Core::new(
+            program.clone(),
+            folder.path.clone(),
+            &folder.database(),
+            Arc::new(FakeVideos::default()),
+        )
+        .unwrap();
         start(&core, server.link("a.bin")).await;
         part_way(&core).await;
         let check = core.check_link(server.link("b.bin")).await.unwrap();
@@ -972,7 +985,7 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
         while is_running(id) || fs::remove_file(&program).is_err() {
             thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(core.add(check.check_id).await, Err(GrabError::Engine));
+        assert_eq!(core.add(check.check_id, None).await, Err(GrabError::Engine));
         let engine = DownloadState::Failed {
             error: GrabError::Engine,
         };
@@ -1076,6 +1089,7 @@ fn letters(downloads: &[Download]) -> String {
             DownloadState::Paused { .. } => 'p',
             DownloadState::Failed { .. } => 'f',
             DownloadState::Finished { .. } => 'd',
+            DownloadState::Joining => 'j',
         })
         .collect()
 }
@@ -1255,7 +1269,7 @@ fn what_cannot_resume_starts_again_and_a_failure_stays_a_failure() {
         let first = core(&folder);
         let check = first.check_link(server.link("gone.bin")).await.unwrap();
         server.set(|s| s.status = 404);
-        first.add(check.check_id).await.unwrap();
+        first.add(check.check_id, None).await.unwrap();
         failed(&first).await;
 
         server.set(|s| {
@@ -1398,7 +1412,13 @@ fn downloads_until_killed() {
     let path = |name: &str| PathBuf::from(std::env::var(name).unwrap());
     block_on(async {
         let database = path("GRAB_CRASH_DATABASE");
-        let core = Core::new(aria2(), path("GRAB_CRASH_FOLDER"), &database).unwrap();
+        let core = Core::new(
+            aria2(),
+            path("GRAB_CRASH_FOLDER"),
+            &database,
+            Arc::new(FakeVideos::default()),
+        )
+        .unwrap();
         for number in 1..=5 {
             start(&core, format!("{link}/{number}.bin")).await;
         }
@@ -1529,7 +1549,7 @@ fn undo_while_a_link_is_being_checked_does_not_strand_the_download() {
         let core = core(&folder);
         let check = core.check_link(server.link("a.bin")).await.unwrap();
         server.set(|s| s.status = 500);
-        core.add(check.check_id).await.unwrap();
+        core.add(check.check_id, None).await.unwrap();
         let (download, _) = failed(&core).await;
 
         server.set(|s| {
@@ -1581,7 +1601,7 @@ fn undo_never_leaves_more_than_three_running() {
         let core = core(&folder);
         let check = core.check_link(server.link("3.bin")).await.unwrap();
         server.set(|s| s.status = 500);
-        core.add(check.check_id).await.unwrap();
+        core.add(check.check_id, None).await.unwrap();
         let third = failed(&core).await.0.id;
 
         server.set(|s| {
@@ -1597,7 +1617,7 @@ fn undo_never_leaves_more_than_three_running() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(core.clear_queue().await.unwrap().removed, 1);
         server.set(|s| s.late = Duration::ZERO);
-        core.add(fourth.check_id).await.unwrap();
+        core.add(fourth.check_id, None).await.unwrap();
         core.undo_clear_queue().await.unwrap();
 
         let answered = Instant::now();
@@ -1609,4 +1629,358 @@ fn undo_never_leaves_more_than_three_running() {
         all_finished(&core, &server, &folder, 4).await;
         core.shutdown().await;
     });
+}
+
+#[test]
+fn a_web_page_is_not_taken_for_a_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        for (kind, ranges) in [
+            ("text/html", true),
+            ("text/html", false),
+            ("Text/HTML; Charset=UTF-8", false),
+            ("application/xhtml+xml ;charset=utf-8", true),
+        ] {
+            server.set(|s| {
+                s.kind = Some(kind);
+                s.ranges = ranges;
+            });
+            for path in ["watch", "moved"] {
+                let found = core.check_link(server.link(path)).await;
+                // The fake helper finds no video on any page.
+                assert_eq!(found.unwrap_err(), GrabError::NoVideo, "{kind} {path}");
+            }
+        }
+        // `inline` is how a browser shows a page, even if the name says otherwise.
+        server.set(|s| s.disposition = Some("inline; filename=\"attachment.html\""));
+        let found = core.check_link(server.link("a")).await;
+        assert_eq!(found.unwrap_err(), GrabError::NoVideo);
+
+        // A page sent to be saved is a file.
+        for sent in ["attachment", "Attachment; filename=\"a.html\""] {
+            server.set(|s| s.disposition = Some(sent));
+            core.check_link(server.link("a")).await.unwrap();
+        }
+        server.set(|s| s.disposition = None);
+        for kind in [Some("application/zip"), Some("text/plain"), None] {
+            server.set(|s| s.kind = kind);
+            core.check_link(server.link("a")).await.unwrap();
+        }
+        core.shutdown().await;
+    });
+}
+
+/// A video helper with no programs behind it. Only links with `video` in them
+/// have a video.
+#[derive(Default)]
+struct FakeVideos {
+    lookups: AtomicUsize,
+    downloads: AtomicUsize,
+    remembered: Mutex<Option<(String, Found)>>,
+    /// What the next download does instead of finishing.
+    fails: Mutex<Option<GrabError>>,
+    /// Waits here, with half of the video written.
+    hold: AtomicBool,
+    join: AtomicBool,
+}
+
+const VIDEO_BYTES: usize = 6000;
+
+fn page() -> Found {
+    let offer = |choice, height, total_bytes| Offer {
+        choice,
+        height,
+        total_bytes,
+    };
+    Found {
+        // Characters a file name cannot have, and far too long.
+        title: format!("AC/DC: \u{202e}live? {}", "la ".repeat(300)),
+        seconds: Some(61),
+        in_playlist: false,
+        choices: vec![
+            offer(Choice::Best, Some(720), Some(VIDEO_BYTES as u64)),
+            offer(Choice::Sound, None, None),
+        ],
+    }
+}
+
+impl VideoHelper for FakeVideos {
+    fn remembered(&self, link: &str) -> Option<Found> {
+        let remembered = self.remembered.lock().unwrap();
+        let same = remembered.as_ref().filter(|(known, _)| known == link);
+        same.map(|(_, found)| found.clone())
+    }
+
+    fn look_up(self: Arc<Self>, link: String) -> Boxed<Result<Found, GrabError>> {
+        Box::pin(async move {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            if link.contains("slow-page") {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            if !link.contains("video") {
+                return Err(GrabError::NoVideo);
+            }
+            *self.remembered.lock().unwrap() = Some((link, page()));
+            Ok(page())
+        })
+    }
+
+    fn download(
+        self: Arc<Self>,
+        request: Request,
+        progress: Shared,
+    ) -> Boxed<Result<(), GrabError>> {
+        Box::pin(async move {
+            self.downloads.fetch_add(1, Ordering::SeqCst);
+            if let Some(error) = self.fails.lock().unwrap().take() {
+                return Err(error);
+            }
+            let part = request.folder.join("half");
+            let resumed = fs::read(&part).unwrap_or_default();
+            fs::write(&part, vec![7; VIDEO_BYTES / 2]).unwrap();
+            progress.lock().received = (VIDEO_BYTES / 2) as u64;
+            while self.hold.load(Ordering::SeqCst) {
+                progress.lock().joining = self.join.load(Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // The last byte says whether this carried on from an earlier run.
+            let mut whole = vec![7; VIDEO_BYTES];
+            whole[VIDEO_BYTES - 1] = u8::from(!resumed.is_empty());
+            let file = request.folder.join(request.choice.file_name());
+            fs::write(file, whole).unwrap();
+            progress.lock().received = VIDEO_BYTES as u64;
+            Ok(())
+        })
+    }
+}
+
+fn with_videos(folder: &Folder, videos: Arc<FakeVideos>) -> Core {
+    Core::new(aria2(), folder.path.clone(), &folder.database(), videos).unwrap()
+}
+
+async fn start_video(core: &Core, link: &str, choice: Choice) -> String {
+    let check = core.check_link(link.to_string()).await.unwrap();
+    core.add(check.check_id, Some(choice)).await.unwrap();
+    list(core).await.pop().unwrap().id
+}
+
+/// Waits until the first download is as `wanted` says.
+async fn until(core: &Core, wanted: impl Fn(&Download) -> bool) -> Download {
+    let began = Instant::now();
+    loop {
+        let first = list(core).await.remove(0);
+        if wanted(&first) {
+            return first;
+        }
+        assert!(began.elapsed() < Duration::from_secs(20), "{first:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn is_finished(download: &Download) -> bool {
+    matches!(download.state, DownloadState::Finished { .. })
+}
+
+#[test]
+fn a_video_page_is_offered_and_saved_under_a_safe_short_name() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        let core = with_videos(&folder, videos.clone());
+        let link = server.link("video");
+        let check = core.check_link(link.clone()).await.unwrap();
+        assert!(check.can_resume);
+        assert_eq!(check.total_bytes, Some(VIDEO_BYTES as u64));
+        assert!(
+            check.name.starts_with("AC_DC_ live_ la la"),
+            "{}",
+            check.name
+        );
+        assert!(check.name.ends_with(".mp4") && check.name.len() <= 110);
+        assert_eq!(check.video.unwrap().choices.len(), 2);
+
+        // A choice the page did not offer, or none, adds nothing.
+        for choice in [None, Some(Choice::Small)] {
+            let refused = core.add(check.check_id.clone(), choice).await;
+            assert_eq!(refused, Err(GrabError::OutOfDate));
+        }
+        core.add(check.check_id, Some(Choice::Best)).await.unwrap();
+        let done = until(&core, is_finished).await;
+        assert_eq!(done.received_bytes, VIDEO_BYTES as u64);
+        assert_eq!(done.video.unwrap().height, Some(720));
+        // Only the file: the download's own folder is gone.
+        assert_eq!(folder.names(), std::slice::from_ref(&done.name));
+        let file = folder.path.join(&done.name);
+        let mark = fs::read_to_string(format!("{}:Zone.Identifier", file.display()));
+        assert!(mark.unwrap().contains("ZoneId=3"));
+
+        let sound = start_video(&core, &link, Choice::Sound).await;
+        until(&core, |_| true).await;
+        let began = Instant::now();
+        while !list(&core)
+            .await
+            .iter()
+            .any(|d| d.id == sound && is_finished(d))
+        {
+            assert!(began.elapsed() < Duration::from_secs(20));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(list(&core).await[1].name.ends_with(".m4a"));
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn changing_the_folder_does_not_look_the_video_up_again() {
+    block_on(async {
+        let (server, folder, other) = (Server::new(1000), Folder::new(), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        let core = with_videos(&folder, videos.clone());
+        core.check_link(server.link("video")).await.unwrap();
+
+        let asked = server.asked.lock().unwrap().len();
+        core.set_save_folder(other.path.clone()).await.unwrap();
+        core.check_link(server.link("video")).await.unwrap();
+        assert_eq!(videos.lookups.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            server.asked.lock().unwrap().len(),
+            asked,
+            "the site was asked again"
+        );
+
+        // A failed lookup is not remembered.
+        for _ in 0..2 {
+            let none = core.check_link(server.link("page")).await;
+            assert_eq!(none.unwrap_err(), GrabError::NoVideo);
+        }
+        assert_eq!(videos.lookups.load(Ordering::SeqCst), 3);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_new_check_stops_the_one_before() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let core = with_videos(&folder, Arc::new(FakeVideos::default()));
+        let first = core.clone();
+        let link = server.link("video/slow-page");
+        let slow = tauri::async_runtime::spawn(async move { first.check_link(link).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        core.check_link(server.link("video")).await.unwrap();
+        assert_eq!(slow.await.unwrap().unwrap_err(), GrabError::OutOfDate);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_video_can_be_paused_cancelled_and_offered_again_after_a_restart() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        videos.hold.store(true, Ordering::SeqCst);
+        let core = with_videos(&folder, videos.clone());
+        let id = start_video(&core, &server.link("video"), Choice::Best).await;
+        let running = until(&core, |d| d.received_bytes > 0).await;
+        let filled = running.pieces.unwrap().iter().filter(|p| **p).count();
+        assert_eq!(filled, 30);
+
+        core.pause(id.clone()).await.unwrap();
+        let paused = until(&core, |_| true).await;
+        assert_eq!(
+            paused.state,
+            DownloadState::Paused {
+                reason: PauseReason::User
+            }
+        );
+        assert_eq!(folder.names().len(), 1, "the part folder is kept");
+
+        core.resume(id.clone()).await.unwrap();
+        until(&core, |d| matches!(d.state, DownloadState::Running { .. })).await;
+        core.shutdown().await;
+
+        let core = with_videos(&folder, videos.clone());
+        let back = until(&core, |_| true).await;
+        assert_eq!(
+            back.state,
+            DownloadState::Paused {
+                reason: PauseReason::AppClosed
+            }
+        );
+        assert_eq!((back.received_bytes, back.video), (3000, running.video));
+
+        // Both parts are in: it can be cancelled, and not paused.
+        videos.join.store(true, Ordering::SeqCst);
+        core.resume(id.clone()).await.unwrap();
+        until(&core, |d| d.state == DownloadState::Joining).await;
+        assert_eq!(core.pause(id.clone()).await, Err(GrabError::OutOfDate));
+        core.remove(id).await.unwrap();
+        assert_eq!(folder.names(), Vec::<String>::new());
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_video_carries_on_from_its_folder_and_says_why_it_failed() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        videos.hold.store(true, Ordering::SeqCst);
+        let core = with_videos(&folder, videos.clone());
+        let id = start_video(&core, &server.link("video"), Choice::Best).await;
+        until(&core, |d| d.received_bytes > 0).await;
+        core.pause(id.clone()).await.unwrap();
+
+        *videos.fails.lock().unwrap() = Some(GrabError::DiskFull {
+            drive: String::new(),
+            needed_bytes: None,
+        });
+        videos.hold.store(false, Ordering::SeqCst);
+        core.resume(id.clone()).await.unwrap();
+        let failed = until(&core, |d| matches!(d.state, DownloadState::Failed { .. })).await;
+        let DownloadState::Failed { error } = failed.state else {
+            unreachable!()
+        };
+        assert!(
+            matches!(&error, GrabError::DiskFull { drive, .. } if drive.ends_with(':')),
+            "{error:?}"
+        );
+
+        core.resume(id).await.unwrap();
+        let done = until(&core, is_finished).await;
+        let file = fs::read(folder.path.join(done.name)).unwrap();
+        assert_eq!(file.last(), Some(&1), "it started again from nothing");
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_list_from_the_version_before_videos_still_opens() {
+    let folder = Folder::new();
+    let connection = rusqlite::Connection::open(folder.database()).unwrap();
+    let first = format!("BEGIN;{}COMMIT;", super::store::TABLES);
+    connection.execute_batch(&first).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO downloads VALUES ('a', 1, 'https://example.org/a', 'example.org',
+                 'C:\\x', 'a.zip', 'a.zip', '.grab-a.part', 10, 5, 1, NULL, NULL,
+                 'paused', NULL, 0, 0, NULL);",
+        )
+        .unwrap();
+    drop(connection);
+
+    for _ in 0..2 {
+        let records = Store::open(&folder.database()).unwrap().load().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            (records[0].name.as_str(), records[0].video),
+            ("a.zip", None)
+        );
+    }
 }

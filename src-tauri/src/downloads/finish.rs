@@ -78,7 +78,7 @@ mod tests {
     use std::path::Path;
 
     use super::{publish, publish_with};
-    use crate::downloads::tests::Folder;
+    use crate::shared::testing::Folder;
 
     fn no_hard_links(_: &Path, _: &Path) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
