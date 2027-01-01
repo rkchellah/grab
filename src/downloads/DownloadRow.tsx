@@ -73,7 +73,7 @@ function Progress({ download }: { download: Download }) {
 
 function Rate({ download }: { download: Download }) {
   const { state, totalBytes, receivedBytes } = download;
-  const small = "block text-[13px] text-soft";
+  const small = "block whitespace-nowrap text-[13px] text-soft";
   if (state.status === "finished")
     return <span className={small}>{formatFinished(state.finishedAt)}</span>;
   if (state.status === "paused") return "Paused";
@@ -145,7 +145,7 @@ export function DownloadRow({
 }) {
   const { state, name } = download;
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,300px)_104px_150px] items-center gap-x-5 border-line border-b py-[11px] pr-3 pl-5 group-last/group:last:border-b-0 max-[800px]:grid-cols-[minmax(0,1fr)_130px] max-[800px]:gap-y-2">
+    <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,300px)_128px_150px] items-center gap-x-5 border-line border-b py-[11px] pr-3 pl-5 group-last/group:last:border-b-0 max-[800px]:grid-cols-[minmax(0,1fr)_140px] max-[800px]:gap-y-2">
       <div className="min-w-0 max-[800px]:col-start-1 max-[800px]:row-start-1">
         <div className="truncate font-semibold" title={name}>
           {name}

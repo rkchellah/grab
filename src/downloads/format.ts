@@ -25,7 +25,7 @@ export function formatTimeLeft(seconds: number): string {
 export function formatFinished(finishedAt: number, now = new Date()): string {
   const date = new Date(finishedAt);
   const time = date.toLocaleTimeString([], {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
   const yesterday = new Date(now);
