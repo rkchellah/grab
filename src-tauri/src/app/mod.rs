@@ -1,5 +1,8 @@
 //! Window, navigation and start-up.
 
+#[cfg(test)]
+mod real_sites;
+
 use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::downloads::{Core, commands};
