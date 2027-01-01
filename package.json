@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
+    "fetch:aria2": "node scripts/fetch-aria2.mjs",
     "check:types": "tsc",
     "check:lint": "biome ci --error-on-warnings .",
     "check:test": "vitest run",
@@ -14,7 +15,8 @@
     "check:rust-format": "cargo fmt --manifest-path src-tauri/Cargo.toml --check",
     "check:rust-lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
     "check:rust-test": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
-    "verify": "npm run check:types && npm run check:lint && npm run check:test && npm run check:build && npm run check:rust-format && npm run check:rust-lint && npm run check:rust-test"
+    "verify": "npm run check:types && npm run check:lint && npm run check:test && npm run check:build && npm run check:rust-format && npm run check:rust-lint && npm run check:rust-test",
+    "precheck:rust-lint": "npm run fetch:aria2"
   },
   "dependencies": {
     "react": "^19.3.1",

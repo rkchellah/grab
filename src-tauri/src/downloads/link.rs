@@ -1,0 +1,105 @@
+//! Asks a server about a link without downloading the file.
+
+use std::time::Duration;
+
+use reqwest::header::{self, HeaderMap, HeaderName};
+use reqwest::{Client, StatusCode, Url};
+
+use super::{GrabError, name};
+
+pub const AGENT: &str = concat!("Grab/", env!("CARGO_PKG_VERSION"));
+
+/// What a server says about a file.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub name: String,
+    pub host: String,
+    pub total: Option<u64>,
+    pub can_resume: bool,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+}
+
+impl Facts {
+    /// Whether the file behind the link is no longer the one we started on.
+    pub fn differs_from(&self, before: &Facts) -> bool {
+        fn both_differ<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            a.is_some() && b.is_some() && a != b
+        }
+        both_differ(&self.total, &before.total)
+            || both_differ(&self.etag, &before.etag)
+            || both_differ(&self.modified, &before.modified)
+    }
+}
+
+pub fn client() -> Result<Client, GrabError> {
+    Client::builder()
+        .user_agent(AGENT)
+        // Off in aria2 too, so that a link that checks out also downloads.
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| GrabError::Unknown)
+}
+
+fn parse(link: &str) -> Result<Url, GrabError> {
+    let url = Url::parse(link.trim()).map_err(|_| GrabError::InvalidLink)?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(GrabError::InvalidLink);
+    }
+    Ok(url)
+}
+
+/// Requests the first byte only, which also shows whether ranges work.
+pub async fn check(client: &Client, link: &str) -> Result<Facts, GrabError> {
+    let url = parse(link)?;
+    let host = url.host_str().unwrap_or_default().to_string();
+
+    let reply = client
+        .get(url)
+        .header(header::RANGE, "bytes=0-0")
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_redirect() {
+                GrabError::Server
+            } else {
+                GrabError::Network
+            }
+        })?;
+
+    let headers = reply.headers();
+    let (total, can_resume) = match reply.status() {
+        StatusCode::PARTIAL_CONTENT => (range_total(headers), true),
+        StatusCode::OK => (reply.content_length(), false),
+        // An empty file has no first byte to give.
+        StatusCode::RANGE_NOT_SATISFIABLE if range_total(headers) == Some(0) => (Some(0), false),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(GrabError::AccessDenied),
+        StatusCode::NOT_FOUND | StatusCode::GONE => return Err(GrabError::NotFound),
+        _ => return Err(GrabError::Server),
+    };
+
+    let disposition = headers
+        .get(header::CONTENT_DISPOSITION)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()));
+
+    Ok(Facts {
+        name: name::from_reply(disposition.as_deref(), reply.url().path()),
+        host,
+        total,
+        can_resume,
+        etag: text(headers, header::ETAG),
+        modified: text(headers, header::LAST_MODIFIED),
+    })
+}
+
+fn text(headers: &HeaderMap, key: HeaderName) -> Option<String> {
+    Some(headers.get(key)?.to_str().ok()?.to_string())
+}
+
+/// The size in `Content-Range: bytes 0-0/1234`.
+fn range_total(headers: &HeaderMap) -> Option<u64> {
+    let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
+    value.rsplit('/').next()?.trim().parse().ok()
+}
