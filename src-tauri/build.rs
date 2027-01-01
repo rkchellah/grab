@@ -2,6 +2,7 @@ use std::{env, error::Error, path::Path, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
     replace_default_manifest()?;
+    copy_aria2()?;
 
     let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
     tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))?;
@@ -44,5 +45,26 @@ fn replace_default_manifest() -> Result<(), Box<dyn Error>> {
     }
 
     println!("cargo::rustc-link-arg=-B{out_dir}");
+    Ok(())
+}
+
+/// Puts aria2 beside the program, which is where Grab looks for it.
+/// `npm run fetch:aria2` gets it. Without it Grab still builds and opens, and
+/// says that the download engine is missing.
+fn copy_aria2() -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-changed=binaries");
+
+    let source = Path::new("binaries/aria2c.exe");
+    if !source.exists() {
+        return Ok(());
+    }
+    // OUT_DIR is somewhere below target/debug or target/release.
+    let profile = env::var("PROFILE")?;
+    let out_dir = env::var("OUT_DIR")?;
+    let target = Path::new(&out_dir)
+        .ancestors()
+        .find(|folder| folder.ends_with(&profile))
+        .ok_or("could not find the folder the program is built into")?;
+    std::fs::copy(source, target.join("aria2c.exe"))?;
     Ok(())
 }

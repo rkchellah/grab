@@ -1,0 +1,3 @@
+# aria2 is fetched by `npm run fetch:aria2` and never committed.
+*
+!.gitignore
