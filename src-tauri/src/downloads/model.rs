@@ -31,11 +31,11 @@ pub enum DownloadState {
     Finished { finished_at: u64 },
 }
 
-/// `AppClosed` arrives with restart recovery (T6).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PauseReason {
     User,
+    AppClosed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,4 +78,11 @@ pub struct AtRisk {
     pub id: String,
     pub name: String,
     pub received_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cleared {
+    pub removed: usize,
+    pub undo_ms: u64,
 }

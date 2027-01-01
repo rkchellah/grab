@@ -7,11 +7,23 @@ use crate::downloads::{Core, commands};
 /// Opens the main window and returns when the app closes.
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
+        // First, as its page says: https://v2.tauri.app/plugin/single-instance/
+        // Two copies of Grab would write to the same files.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _folder| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
             let folder = app.path().download_dir()?;
-            let core = Core::new(program, folder).map_err(|_| "could not start the downloads")?;
+            let data = app.path().app_local_data_dir()?;
+            // If this fails, opening the database fails and says so.
+            let _ = std::fs::create_dir_all(&data);
+            let core = Core::new(program, folder, &data.join("grab.db"))
+                .map_err(|_| "could not start the downloads")?;
             app.manage(core);
             Ok(())
         })
@@ -24,6 +36,9 @@ pub fn run() -> tauri::Result<()> {
             commands::pause_download,
             commands::resume_download,
             commands::remove_download,
+            commands::clear_queue,
+            commands::undo_clear_queue,
+            commands::clear_finished,
             commands::show_in_folder,
             commands::close_app,
         ])

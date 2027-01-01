@@ -10,7 +10,7 @@ use super::{GrabError, name};
 pub const AGENT: &str = concat!("Grab/", env!("CARGO_PKG_VERSION"));
 
 /// What a server says about a file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
     pub name: String,
     pub host: String,
