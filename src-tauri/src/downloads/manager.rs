@@ -13,13 +13,22 @@ use tokio::time::{sleep, timeout};
 
 use super::aria2::{Aria2, Status};
 use super::link::{self, Facts};
-use super::model::{AtRisk, Download, DownloadState, LinkCheck, PauseReason, Progress, Update};
-use super::{GrabError, finish, name, pieces, random_hex};
+use super::model::{
+    AtRisk, Cleared, Download, DownloadState, LinkCheck, PauseReason, Progress, Update,
+};
+use super::store::{Record, Store};
+use super::{GrabError, control, finish, name, pieces, random_hex};
 
 /// How often aria2 is asked for progress.
 const TICK: Duration = Duration::from_millis(500);
 /// Checks kept for `add_download`. Only the newest ones matter.
 const CHECKS: usize = 32;
+/// Downloads that may run at once. The rest wait.
+const SLOTS: usize = 3;
+/// How long a cleared queue can be brought back.
+const UNDO: Duration = Duration::from_secs(8);
+/// How often the bytes received so far are saved, for a restart after a crash.
+const SAVE: Duration = Duration::from_secs(5);
 
 pub type Sink = Box<dyn Fn(Update) + Send>;
 type Reply<T> = oneshot::Sender<Result<T, GrabError>>;
@@ -35,11 +44,17 @@ pub enum Message {
     ResumeChecked(String, Result<Box<Facts>, GrabError>),
     Refused(String, GrabError),
     Remove(String, Reply<()>),
+    ClearQueue(Reply<Cleared>),
+    UndoClear(Reply<()>),
+    ClearFinished(Reply<()>),
     FileToShow(String, Reply<PathBuf>),
     CloseBlocked(Reply<bool>),
     Shutdown(Reply<()>),
     #[cfg(test)]
     ProcessId(Reply<Option<u32>>),
+    /// Stops the manager as a crash would, with nothing tidied or saved.
+    #[cfg(test)]
+    Crash(Reply<()>),
 }
 
 struct Check {
@@ -51,6 +66,9 @@ struct Check {
 
 struct Job {
     id: String,
+    /// Place in the list.
+    position: i64,
+    /// Empty once finished: a link can hold a password.
     link: String,
     facts: Facts,
     folder: PathBuf,
@@ -68,9 +86,86 @@ struct Job {
     start_over: bool,
     /// All of the file arrived, but it could not be given its name.
     downloaded: bool,
+    /// The server is being asked about it. It takes a slot.
+    checking: bool,
+    /// Ask the server again before starting, because time has passed.
+    recheck: bool,
+    /// Removed by "Clear queue" and waiting for Undo to run out.
+    cleared: bool,
+    /// What the database holds.
+    saved: Option<Record>,
 }
 
 impl Job {
+    fn record(&self) -> Record {
+        Record {
+            id: self.id.clone(),
+            position: self.position,
+            link: self.link.clone(),
+            folder: self.folder.to_string_lossy().into_owned(),
+            name: self.name.clone(),
+            temporary: self.temporary.clone(),
+            facts: self.facts.clone(),
+            received: self.received,
+            state: self.state.clone(),
+            start_over: self.start_over,
+            downloaded: self.downloaded,
+        }
+    }
+
+    /// A download from the last run. Nothing of it is running any more.
+    fn restore(record: Record) -> Job {
+        let mut restored = Job {
+            saved: Some(record.clone()),
+            id: record.id,
+            position: record.position,
+            link: record.link,
+            folder: PathBuf::from(record.folder),
+            name: record.name,
+            temporary: record.temporary,
+            facts: record.facts,
+            received: record.received,
+            pieces: None,
+            state: record.state,
+            engine_id: None,
+            start_over: record.start_over,
+            downloaded: record.downloaded,
+            checking: false,
+            recheck: true,
+            cleared: false,
+        };
+        match restored.state {
+            DownloadState::Finished { .. } => {
+                restored.pieces = Some(pieces::all(true));
+                // Left only if Grab died while naming the file. The part is
+                // then a second name for the finished file.
+                let _ = fs::remove_file(restored.part());
+                restored.remove_control_files();
+                return restored;
+            }
+            DownloadState::Failed { .. } => {}
+            _ => {
+                restored.state = DownloadState::Paused {
+                    reason: PauseReason::AppClosed,
+                };
+            }
+        }
+        if !restored.facts.can_resume && !restored.downloaded {
+            let _ = fs::remove_file(restored.part());
+            restored.remove_control_files();
+            restored.received = 0;
+        } else if !restored.part().is_file() {
+            restored.received = 0;
+        } else if restored.downloaded {
+            restored.pieces = Some(pieces::all(true));
+        } else {
+            let total = restored.facts.total;
+            restored.pieces =
+                total.and_then(|total| control::parts(&restored.control_file(), total));
+        }
+        restored
+    }
+
     fn part(&self) -> PathBuf {
         self.folder.join(&self.temporary)
     }
@@ -80,7 +175,7 @@ impl Job {
     }
 
     /// Where aria2 writes the control file before it replaces the old one. An
-    /// interrupted save leaves it behind.
+    /// interrupted save leaves it behind (BUG-0002).
     fn half_saved_control_file(&self) -> PathBuf {
         self.folder.join(format!("{}.aria2__temp", self.temporary))
     }
@@ -119,6 +214,9 @@ pub struct Manager {
     sink: Option<Sink>,
     jobs: Vec<Job>,
     checks: VecDeque<Check>,
+    store: Store,
+    /// When the cleared queue is gone for good.
+    undo_until: Option<Instant>,
 }
 
 impl Manager {
@@ -128,8 +226,11 @@ impl Manager {
         client: Client,
         program: PathBuf,
         folder: PathBuf,
-    ) -> Manager {
-        Manager {
+        store: Store,
+    ) -> rusqlite::Result<Manager> {
+        let folder = store.save_folder()?.map_or(folder, PathBuf::from);
+        let jobs = store.load()?.into_iter().map(Job::restore).collect();
+        let mut manager = Manager {
             inbox,
             outbox,
             client,
@@ -137,18 +238,58 @@ impl Manager {
             folder,
             engine: None,
             sink: None,
-            jobs: Vec::new(),
+            jobs,
             checks: VecDeque::new(),
+            store,
+            undo_until: None,
+        };
+        manager.persist(true);
+        Ok(manager)
+    }
+
+    /// Saves every download that has changed. While one is running, its bytes
+    /// are only saved when `bytes_too` is set.
+    fn persist(&mut self, bytes_too: bool) {
+        for job in &mut self.jobs {
+            let mut record = job.record();
+            let running = matches!(job.state, DownloadState::Running { .. });
+            if let (false, true, Some(saved)) = (bytes_too, running, &job.saved) {
+                record.received = saved.received;
+            }
+            if job.saved.as_ref() == Some(&record) {
+                continue;
+            }
+            match self.store.save(&record) {
+                Ok(()) => job.saved = Some(record),
+                // Nothing here holds the link.
+                Err(error) => eprintln!("could not save the download list: {error}"),
+            }
+        }
+    }
+
+    /// Takes a download off the list and out of the database. Its files must
+    /// be gone already, or a crash would leave files nobody knows about.
+    fn drop_job(&mut self, index: usize) {
+        let job = self.jobs.remove(index);
+        if let Err(error) = self.store.delete(&job.id) {
+            eprintln!("could not remove a download from the list: {error}");
         }
     }
 
     pub async fn run(mut self) {
         let mut next_tick = Instant::now() + TICK;
+        let mut next_save = Instant::now() + SAVE;
         loop {
             let wait = next_tick.saturating_duration_since(Instant::now());
             match timeout(wait, self.inbox.recv()).await {
                 Ok(Some(Message::Shutdown(reply))) => {
                     self.shutdown().await;
+                    let _ = reply.send(Ok(()));
+                    return;
+                }
+                #[cfg(test)]
+                Ok(Some(Message::Crash(reply))) => {
+                    drop(self);
                     let _ = reply.send(Ok(()));
                     return;
                 }
@@ -158,8 +299,17 @@ impl Manager {
             }
             if Instant::now() >= next_tick {
                 self.poll().await;
+                if self.undo_until.is_some_and(|until| Instant::now() >= until) {
+                    self.finish_clearing().await;
+                }
                 next_tick = Instant::now() + TICK;
             }
+            self.start_waiting().await;
+            let bytes_too = Instant::now() >= next_save;
+            if bytes_too {
+                next_save = Instant::now() + SAVE;
+            }
+            self.persist(bytes_too);
         }
     }
 
@@ -174,8 +324,15 @@ impl Manager {
                 let _ = reply.send(Ok(self.folder.clone()));
             }
             Message::SetFolder(folder, reply) => {
-                self.folder = folder;
-                let _ = reply.send(Ok(()));
+                let saved = folder
+                    .to_str()
+                    .is_some_and(|text| self.store.set_save_folder(text).is_ok());
+                let _ = reply.send(if saved {
+                    self.folder = folder;
+                    Ok(())
+                } else {
+                    Err(GrabError::CannotWrite)
+                });
             }
             Message::Checked(link, facts, reply) => {
                 let _ = reply.send(self.store_check(link, *facts));
@@ -190,9 +347,25 @@ impl Manager {
                 let _ = reply.send(self.resume(&id));
             }
             Message::ResumeChecked(id, facts) => self.resume_checked(&id, facts).await,
-            Message::Refused(id, error) => self.set_failed(&id, error),
+            Message::Refused(id, error) => {
+                if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
+                    job.checking = false;
+                    job.state = DownloadState::Failed { error };
+                    self.send_list();
+                }
+            }
             Message::Remove(id, reply) => {
                 let _ = reply.send(self.remove(&id).await);
+            }
+            Message::ClearQueue(reply) => {
+                let _ = reply.send(Ok(self.clear_queue().await));
+            }
+            Message::UndoClear(reply) => {
+                let _ = reply.send(self.undo_clear());
+            }
+            Message::ClearFinished(reply) => {
+                self.clear_finished();
+                let _ = reply.send(Ok(()));
             }
             Message::FileToShow(id, reply) => {
                 let _ = reply.send(self.file_to_show(&id));
@@ -202,6 +375,8 @@ impl Manager {
             }
             // Handled by `run`, which has to stop.
             Message::Shutdown(_) => {}
+            #[cfg(test)]
+            Message::Crash(_) => {}
             #[cfg(test)]
             Message::ProcessId(reply) => {
                 let id = self.engine.as_ref().and_then(Aria2::process_id);
@@ -217,14 +392,15 @@ impl Manager {
     }
 
     fn send_list(&self) {
-        let downloads = self.jobs.iter().map(Job::snapshot).collect();
+        let listed = self.jobs.iter().filter(|job| !job.cleared);
+        let downloads = listed.map(Job::snapshot).collect();
         self.emit(Update::List { downloads });
     }
 
     fn index(&self, id: &str) -> Result<usize, GrabError> {
         self.jobs
             .iter()
-            .position(|job| job.id == id)
+            .position(|job| job.id == id && !job.cleared)
             .ok_or(GrabError::OutOfDate)
     }
 
@@ -280,8 +456,10 @@ impl Manager {
             return Err(GrabError::CannotWrite);
         }
 
-        let mut job = Job {
+        let last = self.jobs.iter().map(|job| job.position).max();
+        let job = Job {
             id: random_hex(16)?,
+            position: last.unwrap_or(0) + 1,
             name: self.free_name(&folder, &facts.name)?,
             temporary: format!(".grab-{}.part", random_hex(8)?),
             pieces: facts.total.map(|_| pieces::all(false)),
@@ -289,29 +467,148 @@ impl Manager {
             facts,
             folder,
             received: 0,
-            state: DownloadState::Running {
-                bytes_per_second: 0,
-            },
+            state: DownloadState::Queued,
             engine_id: None,
             start_over: false,
             downloaded: false,
+            checking: false,
+            recheck: false,
+            cleared: false,
+            saved: None,
         };
-        match self.begin(&job).await {
-            Ok(engine_id) => job.engine_id = Some(engine_id),
-            Err(error) => {
-                // Starting again may have failed the downloads aria2 had.
-                self.send_list();
-                return Err(error);
-            }
+        // Saved before aria2 makes a file, so that a crash cannot leave one
+        // that Grab does not know.
+        self.store
+            .save(&job.record())
+            .map_err(|_| GrabError::CannotWrite)?;
+        let index = self.jobs.len();
+        self.jobs.push(job);
+        if self.active() < SLOTS
+            && let Err(error) = self.start(index).await
+        {
+            self.drop_job(index);
+            // Starting again may have failed the downloads aria2 had.
+            self.send_list();
+            return Err(error);
         }
         self.checks.retain(|check| check.id != check_id);
-        self.jobs.push(job);
         self.send_list();
         Ok(())
     }
 
+    /// Hands a job to aria2 and marks it as running.
+    async fn start(&mut self, index: usize) -> Result<(), GrabError> {
+        let engine_id = self.begin_at(index).await?;
+        let job = &mut self.jobs[index];
+        job.engine_id = Some(engine_id);
+        job.state = DownloadState::Running {
+            bytes_per_second: 0,
+        };
+        Ok(())
+    }
+
+    /// Downloads that have a slot.
+    fn active(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|job| {
+                !job.cleared && (job.checking || matches!(job.state, DownloadState::Running { .. }))
+            })
+            .count()
+    }
+
+    /// Fills free slots with waiting downloads, in list order.
+    async fn start_waiting(&mut self) {
+        let mut changed = false;
+        while self.active() < SLOTS {
+            let next = self.jobs.iter().position(|job| {
+                !job.cleared && !job.checking && job.state == DownloadState::Queued
+            });
+            let Some(index) = next else { break };
+            changed = true;
+            let job = &mut self.jobs[index];
+            if job.recheck {
+                job.checking = true;
+                let (id, link) = (job.id.clone(), job.link.clone());
+                self.ask_server(link, move |facts| {
+                    Message::ResumeChecked(id, facts.map(Box::new))
+                });
+            } else if let Err(error) = self.start(index).await {
+                self.jobs[index].state = DownloadState::Failed { error };
+            }
+        }
+        if changed {
+            self.send_list();
+        }
+    }
+
+    async fn clear_queue(&mut self) -> Cleared {
+        self.finish_clearing().await;
+        let mut removed = 0;
+        for job in &mut self.jobs {
+            if job.state == DownloadState::Queued {
+                job.cleared = true;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            self.undo_until = Some(Instant::now() + UNDO);
+            self.send_list();
+        }
+        Cleared {
+            removed,
+            undo_ms: UNDO.as_millis() as u64,
+        }
+    }
+
+    fn undo_clear(&mut self) -> Result<(), GrabError> {
+        let in_time = self.undo_until.is_some_and(|until| Instant::now() < until);
+        if !in_time {
+            return Err(GrabError::OutOfDate);
+        }
+        self.undo_until = None;
+        for job in &mut self.jobs {
+            job.cleared = false;
+        }
+        self.send_list();
+        Ok(())
+    }
+
+    /// Deletes what "Clear queue" removed. There is no way back after this.
+    async fn finish_clearing(&mut self) {
+        self.undo_until = None;
+        while let Some(index) = self.jobs.iter().position(|job| job.cleared) {
+            if let (Some(engine), Some(engine_id)) =
+                (&self.engine, self.jobs[index].engine_id.take())
+            {
+                engine.forget(&engine_id).await;
+            }
+            if let Err(error) = discard(&self.jobs[index]).await {
+                // Back on the list, where the user can see it and try again.
+                let job = &mut self.jobs[index];
+                job.cleared = false;
+                job.checking = false;
+                job.state = DownloadState::Failed { error };
+                self.send_list();
+                continue;
+            }
+            self.drop_job(index);
+        }
+    }
+
+    fn clear_finished(&mut self) {
+        while let Some(index) = self.jobs.iter().position(|job| !job.is_unfinished()) {
+            self.drop_job(index);
+        }
+        self.send_list();
+    }
+
     /// Hands a job to aria2, starting aria2 first if it is not running.
     async fn begin(&mut self, job: &Job) -> Result<String, GrabError> {
+        // aria2 would make a missing folder, such as one on an unplugged drive.
+        if !job.folder.is_dir() {
+            return Err(GrabError::CannotWrite);
+        }
         if !self.engine.as_mut().is_some_and(Aria2::is_running) {
             self.lose_engine();
             self.engine = Some(Aria2::start(&self.program).await?);
@@ -347,7 +644,7 @@ impl Manager {
         Ok(())
     }
 
-    /// Marks the job queued and checks the link again before going on.
+    /// Queues the job. The link is checked again when its turn comes.
     fn resume(&mut self, id: &str) -> Result<(), GrabError> {
         let index = self.index(id)?;
         let job = &mut self.jobs[index];
@@ -364,10 +661,7 @@ impl Manager {
             return Ok(());
         }
         job.state = DownloadState::Queued;
-        let (id, link) = (job.id.clone(), job.link.clone());
-        self.ask_server(link, move |facts| {
-            Message::ResumeChecked(id, facts.map(Box::new))
-        });
+        job.recheck = true;
         self.send_list();
         Ok(())
     }
@@ -389,8 +683,16 @@ impl Manager {
     }
 
     async fn resume_checked(&mut self, id: &str, facts: Result<Box<Facts>, GrabError>) {
-        let Ok(index) = self.index(id) else { return };
+        // Cleared downloads too: Undo may bring this one back.
+        let Some(index) = self.jobs.iter().position(|job| job.id == id) else {
+            return;
+        };
         if self.jobs[index].state != DownloadState::Queued {
+            return;
+        }
+        self.jobs[index].checking = false;
+        // A cleared download starts nothing. It is asked about again.
+        if self.jobs[index].cleared {
             return;
         }
         match facts {
@@ -411,6 +713,10 @@ impl Manager {
         }
 
         let job = &mut self.jobs[index];
+        // Before anything is deleted: the drive may only be unplugged.
+        if !job.folder.is_dir() {
+            return Err(GrabError::CannotWrite);
+        }
         // aria2 needs its control file to know which pieces it has. Without it,
         // it would take the part as complete from the start up to its length.
         let continuable = !job.start_over
@@ -418,7 +724,7 @@ impl Manager {
             && job.part().is_file()
             && job.control_file().is_file();
         // A server that stopped taking ranges may be a sign-in page answering
-        // for it. Keep the part until the user asks again.
+        // for it. Keep the part until the user asks again (BUG-0001).
         if continuable && (!facts.can_resume || facts.differs_from(&job.facts)) {
             job.start_over = true;
             return Err(GrabError::FileChanged);
@@ -436,6 +742,10 @@ impl Manager {
             job.received = 0;
             job.pieces = job.facts.total.map(|_| pieces::all(false));
         }
+        job.recheck = false;
+        // Saved before aria2 writes a byte of the file these facts describe.
+        self.persist(true);
+        let job = &mut self.jobs[index];
 
         if paused && let (Some(engine), Some(engine_id)) = (&self.engine, &job.engine_id) {
             // A failed download cannot be unpaused, so it is added again.
@@ -481,7 +791,7 @@ impl Manager {
             self.send_list();
             return Err(error);
         }
-        self.jobs.remove(index);
+        self.drop_job(index);
         self.send_list();
         Ok(())
     }
@@ -521,6 +831,7 @@ impl Manager {
     }
 
     async fn shutdown(&mut self) {
+        self.finish_clearing().await;
         // aria2 takes seconds to leave and keeps downloading until it does, so
         // stop each download first. One that has just ended gets its name.
         for index in 0..self.jobs.len() {
@@ -531,11 +842,14 @@ impl Manager {
             let (Some(engine), Some(engine_id)) = (&self.engine, job.engine_id.clone()) else {
                 continue;
             };
-            if matches!(engine.pause(&engine_id).await, Ok(false)) {
-                let ended = engine.statuses(&[engine_id]).await;
-                if matches!(ended.as_deref(), Ok([Some(s)]) if s.status == "complete") {
-                    self.complete(index).await;
-                }
+            let paused = engine.pause(&engine_id).await;
+            let statuses = engine.statuses(&[engine_id]).await;
+            let Ok([Some(status)]) = statuses.as_deref() else {
+                continue;
+            };
+            record(&mut self.jobs[index], status);
+            if matches!(paused, Ok(false)) && status.status == "complete" {
+                self.complete(index).await;
             }
         }
         for job in &mut self.jobs {
@@ -546,8 +860,10 @@ impl Manager {
                     engine.forget(&engine_id).await;
                 }
                 let _ = discard(job).await;
+                job.received = 0;
             }
         }
+        self.persist(true);
         if let Some(engine) = self.engine.take() {
             engine.shutdown().await;
         }
@@ -636,6 +952,9 @@ impl Manager {
 
     /// Gives a downloaded file its name.
     fn name_file(&mut self, index: usize) {
+        // Saved first: a crash while naming must not download it all again.
+        self.jobs[index].downloaded = true;
+        self.persist(true);
         let job = &mut self.jobs[index];
         let published = publish(job);
         job.downloaded = published == Err(GrabError::CannotWrite);
@@ -646,6 +965,7 @@ impl Manager {
                 job.facts.total = Some(length);
                 job.pieces = Some(pieces::all(true));
                 job.state = DownloadState::Finished { finished_at: now() };
+                job.link.clear();
             }
             Err(error) => job.state = DownloadState::Failed { error },
         }
@@ -682,7 +1002,9 @@ impl Manager {
                     Message::Refused(id, facts.err().unwrap_or(GrabError::Server))
                 });
                 // Queued, so that it is not polled while we wait.
-                self.jobs[index].state = DownloadState::Queued;
+                let job = &mut self.jobs[index];
+                job.state = DownloadState::Queued;
+                job.checking = true;
                 self.send_list();
                 return;
             }

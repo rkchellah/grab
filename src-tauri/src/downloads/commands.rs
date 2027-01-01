@@ -4,7 +4,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use super::model::{LinkCheck, Update};
+use super::model::{Cleared, LinkCheck, Update};
 use super::{Core, GrabError};
 
 #[tauri::command]
@@ -70,6 +70,21 @@ pub async fn resume_download(core: State<'_, Core>, id: String) -> Result<(), Gr
 #[tauri::command]
 pub async fn remove_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
     core.remove(id).await
+}
+
+#[tauri::command]
+pub async fn clear_queue(core: State<'_, Core>) -> Result<Cleared, GrabError> {
+    core.clear_queue().await
+}
+
+#[tauri::command]
+pub async fn undo_clear_queue(core: State<'_, Core>) -> Result<(), GrabError> {
+    core.undo_clear_queue().await
+}
+
+#[tauri::command]
+pub async fn clear_finished(core: State<'_, Core>) -> Result<(), GrabError> {
+    core.clear_finished().await
 }
 
 #[tauri::command]

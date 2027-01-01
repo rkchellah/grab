@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use tauri::async_runtime::block_on;
 
 use super::manager::Message;
-use super::model::{Download, DownloadState, Update};
+use super::model::{Download, DownloadState, PauseReason, Update};
+use super::store::{Record, Store};
 use super::{Core, GrabError, random_hex};
 
 /// A temporary folder, removed afterwards.
@@ -21,6 +22,12 @@ pub struct Folder {
 }
 
 impl Folder {
+    /// Where this test keeps its download list: beside the folder, so that the
+    /// folder holds only downloads.
+    pub fn database(&self) -> PathBuf {
+        self.path.with_extension("db")
+    }
+
     pub fn new() -> Folder {
         let path = std::env::temp_dir().join(format!("grab-test-{}", random_hex(8).unwrap()));
         fs::create_dir(&path).unwrap();
@@ -40,6 +47,7 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
+        let _ = fs::remove_file(self.database());
     }
 }
 
@@ -66,6 +74,8 @@ struct Served {
     cut: Cut,
     /// Answers every request with a sign-in page, as public Wi-Fi does.
     login: bool,
+    /// Wait before answering, to act while a link is being checked.
+    late: Duration,
     /// Pause after each 32 KiB, to leave time to act on a running download.
     slow: Duration,
 }
@@ -89,6 +99,7 @@ impl Server {
             etag: "\"one\"",
             cut: Cut::None,
             login: false,
+            late: Duration::ZERO,
             slow: Duration::ZERO,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -144,6 +155,7 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     if now.cut != Cut::Reset {
         let _ = stream.read_exact(&mut byte);
     }
+    thread::sleep(now.late);
     if now.login {
         let _ = stream
             .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>please log in</html>");
@@ -229,7 +241,7 @@ fn aria2() -> PathBuf {
 }
 
 fn core(folder: &Folder) -> Core {
-    Core::new(aria2(), folder.path.clone()).unwrap()
+    Core::new(aria2(), folder.path.clone(), &folder.database()).unwrap()
 }
 
 async fn list(core: &Core) -> Vec<Download> {
@@ -654,7 +666,13 @@ fn is_running(id: u32) -> bool {
 fn a_missing_or_stopped_aria2_is_reported_and_replaced() {
     block_on(async {
         let (server, folder) = (Server::new(4 * MIB), Folder::new());
-        let missing = Core::new(folder.path.join("none.exe"), folder.path.clone()).unwrap();
+        let spare = Folder::new();
+        let missing = Core::new(
+            folder.path.join("none.exe"),
+            folder.path.clone(),
+            &spare.database(),
+        )
+        .unwrap();
         let check = missing.check_link(server.link("a.bin")).await.unwrap();
         assert_eq!(missing.add(check.check_id).await, Err(GrabError::Engine));
 
@@ -940,7 +958,7 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
         server.set(|s| s.slow = Duration::from_millis(60));
         let program = programs.path.join("aria2c.exe");
         fs::copy(aria2(), &program).unwrap();
-        let core = Core::new(program.clone(), folder.path.clone()).unwrap();
+        let core = Core::new(program.clone(), folder.path.clone(), &folder.database()).unwrap();
         start(&core, server.link("a.bin")).await;
         part_way(&core).await;
         let check = core.check_link(server.link("b.bin")).await.unwrap();
@@ -1033,5 +1051,498 @@ fn closing_keeps_a_complete_file_that_has_no_name_yet() {
             folder.names()
         );
         assert!(part_of(&folder) == *server.body());
+    });
+}
+
+const APP_CLOSED: DownloadState = DownloadState::Paused {
+    reason: PauseReason::AppClosed,
+};
+
+fn saved(folder: &Folder) -> Vec<Record> {
+    Store::open(&folder.database()).unwrap().load().unwrap()
+}
+
+fn running(download: &Download) -> bool {
+    matches!(download.state, DownloadState::Running { .. })
+}
+
+/// `"r"` running, `"q"` queued, `"p"` paused, `"f"` failed, `"d"` done.
+fn letters(downloads: &[Download]) -> String {
+    downloads
+        .iter()
+        .map(|download| match download.state {
+            DownloadState::Running { .. } => 'r',
+            DownloadState::Queued => 'q',
+            DownloadState::Paused { .. } => 'p',
+            DownloadState::Failed { .. } => 'f',
+            DownloadState::Finished { .. } => 'd',
+        })
+        .collect()
+}
+
+async fn until_list(core: &Core, wanted: &str) -> Vec<Download> {
+    let start = Instant::now();
+    loop {
+        let downloads = list(core).await;
+        if letters(&downloads) == wanted {
+            return downloads;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(40),
+            "wanted {wanted}, have {}",
+            letters(&downloads)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Five downloads, too slow to finish by themselves.
+async fn five(core: &Core, server: &Server) {
+    server.set(|s| s.slow = Duration::from_millis(200));
+    for number in 1..=5 {
+        start(core, server.link(&format!("{number}.bin"))).await;
+    }
+}
+
+async fn all_finished(core: &Core, server: &Server, folder: &Folder, count: usize) {
+    until_list(core, &"d".repeat(count)).await;
+    for download in list(core).await {
+        assert!(fs::read(folder.path.join(&download.name)).unwrap() == *server.body());
+    }
+}
+
+#[test]
+fn three_run_at_once_and_stopping_one_starts_the_next() {
+    block_on(async {
+        let (server, folder) = (Server::new(4 * MIB), Folder::new());
+        let core = core(&folder);
+        five(&core, &server).await;
+        let ids: Vec<String> = until_list(&core, "rrrqq")
+            .await
+            .into_iter()
+            .map(|d| d.id)
+            .collect();
+
+        core.pause(ids[0].clone()).await.unwrap();
+        until_list(&core, "prrrq").await;
+        core.remove(ids[1].clone()).await.unwrap();
+        until_list(&core, "prrr").await;
+        // No free slot, so it waits, ahead of nothing and behind nobody.
+        core.resume(ids[0].clone()).await.unwrap();
+        until_list(&core, "qrrr").await;
+
+        server.set(|s| s.slow = Duration::ZERO);
+        all_finished(&core, &server, &folder, 4).await;
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_cleared_queue_can_be_brought_back_for_eight_seconds() {
+    block_on(async {
+        let (server, folder) = (Server::new(8 * MIB), Folder::new());
+        let core = core(&folder);
+        five(&core, &server).await;
+        let first = part_way(&core).await.id;
+        // Pause it, and resume it with no slot free: queued, with a part.
+        core.pause(first.clone()).await.unwrap();
+        until_list(&core, "prrrq").await;
+        core.resume(first).await.unwrap();
+        let before = until_list(&core, "qrrrq").await;
+        let part = folder.path.join(&saved(&folder)[0].temporary);
+
+        assert_eq!(core.clear_queue().await.unwrap().removed, 2);
+        assert_eq!(letters(&list(&core).await), "rrr");
+        assert_eq!(saved(&folder).len(), 5, "the records are kept for Undo");
+        assert!(part.is_file());
+        core.undo_clear_queue().await.unwrap();
+        let after = until_list(&core, "qrrrq").await;
+        let ids = |list: &[Download]| list.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&after), ids(&before), "back in their places");
+
+        core.clear_queue().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(9000)).await;
+        assert_eq!(core.undo_clear_queue().await, Err(GrabError::OutOfDate));
+        assert_eq!(saved(&folder).len(), 3);
+        assert!(!part.exists(), "the cleared part is still there");
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn clearing_again_or_closing_makes_a_clear_final() {
+    block_on(async {
+        let (server, folder) = (Server::new(8 * MIB), Folder::new());
+        let core = core(&folder);
+        five(&core, &server).await;
+        core.clear_queue().await.unwrap();
+        assert_eq!(core.clear_queue().await.unwrap().removed, 0);
+        assert_eq!(saved(&folder).len(), 3);
+        assert_eq!(core.undo_clear_queue().await, Err(GrabError::OutOfDate));
+
+        start(&core, server.link("6.bin")).await;
+        assert_eq!(core.clear_queue().await.unwrap().removed, 1);
+        core.shutdown().await;
+        assert_eq!(saved(&folder).len(), 3);
+    });
+}
+
+#[test]
+fn a_finished_link_is_erased_and_clearing_finished_keeps_the_files() {
+    block_on(async {
+        let (server, folder) = (Server::new(MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(20));
+        let core = core(&folder);
+        let secret = "k3y-that-must-not-stay";
+        start(&core, server.link(&format!("a.bin?token={secret}"))).await;
+        let holds_it = || {
+            let database = fs::read(folder.database()).unwrap();
+            database
+                .windows(secret.len())
+                .any(|bytes| bytes == secret.as_bytes())
+        };
+        assert!(holds_it(), "resume needs the link");
+
+        finished(&core).await;
+        assert_eq!(saved(&folder)[0].link, "");
+        assert!(!holds_it(), "the erased link is still in the database file");
+
+        core.clear_finished().await.unwrap();
+        assert!(list(&core).await.is_empty() && saved(&folder).is_empty());
+        assert_eq!(folder.names(), ["a.bin"]);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn closing_and_opening_again_offers_the_downloads_again() {
+    block_on(async {
+        let (server, folder, other) = (Server::new(4 * MIB), Folder::new(), Folder::new());
+        let first = core(&folder);
+        first.set_save_folder(other.path.clone()).await.unwrap();
+        five(&first, &server).await;
+        part_way(&first).await;
+        let id = list(&first).await[1].id.clone();
+        first.pause(id).await.unwrap();
+        until_list(&first, "rprrq").await;
+        first.shutdown().await;
+
+        // A file that looks like a part, but that Grab has no record of.
+        fs::write(other.path.join(".grab-0000000000000000.part"), "someone's").unwrap();
+        let second = core(&folder);
+        assert_eq!(second.save_folder().await.unwrap(), other.path);
+        let restored = list(&second).await;
+        assert!(
+            restored.iter().all(|d| d.state == APP_CLOSED),
+            "{restored:?}"
+        );
+        assert!(restored[0].received_bytes > 0);
+
+        server.set(|s| s.slow = Duration::ZERO);
+        for download in &restored {
+            second.resume(download.id.clone()).await.unwrap();
+        }
+        all_finished(&second, &server, &other, 5).await;
+        assert_eq!(other.names().len(), 6, "{:?}", other.names());
+        second.shutdown().await;
+    });
+}
+
+#[test]
+fn what_cannot_resume_starts_again_and_a_failure_stays_a_failure() {
+    block_on(async {
+        let (server, folder) = (Server::new(4 * MIB), Folder::new());
+        let first = core(&folder);
+        let check = first.check_link(server.link("gone.bin")).await.unwrap();
+        server.set(|s| s.status = 404);
+        first.add(check.check_id).await.unwrap();
+        failed(&first).await;
+
+        server.set(|s| {
+            s.status = 200;
+            s.ranges = false;
+            s.slow = Duration::from_millis(100);
+        });
+        start(&first, server.link("once.bin")).await;
+        wait(&first, "started", |d| running(d) && d.received_bytes > 0).await;
+        // The process "dies" here: nothing is tidied up.
+        first.crash().await;
+
+        let second = core(&folder);
+        let restored = list(&second).await;
+        assert_eq!(
+            restored[0].state,
+            DownloadState::Failed {
+                error: GrabError::NotFound
+            }
+        );
+        assert_eq!(restored[1].state, APP_CLOSED);
+        assert_eq!(restored[1].received_bytes, 0);
+        assert!(folder.names().is_empty(), "{:?}", folder.names());
+        second.shutdown().await;
+    });
+}
+
+#[test]
+fn a_file_changed_while_grab_was_closed_is_not_joined_to_the_old_part() {
+    block_on(async {
+        let (server, folder) = (Server::new(4 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let first = core(&folder);
+        start(&first, server.link("a.bin")).await;
+        let id = part_way(&first).await.id;
+        first.shutdown().await;
+
+        server.set(|s| {
+            s.etag = "\"two\"";
+            s.body = Arc::new(vec![7; 4 * MIB]);
+            s.slow = Duration::ZERO;
+        });
+        let second = core(&folder);
+        second.resume(id.clone()).await.unwrap();
+        assert_eq!(failed(&second).await.1, GrabError::FileChanged);
+        second.shutdown().await;
+
+        // The next Retry starts from zero, in yet another run.
+        let third = core(&folder);
+        third.resume(id).await.unwrap();
+        all_finished(&third, &server, &folder, 1).await;
+        third.shutdown().await;
+    });
+}
+
+#[test]
+fn a_part_on_a_missing_drive_is_left_for_when_it_returns() {
+    block_on(async {
+        let (server, folder, drive) = (Server::new(4 * MIB), Folder::new(), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let core = core(&folder);
+        core.set_save_folder(drive.path.clone()).await.unwrap();
+        start(&core, server.link("a.bin")).await;
+        let id = part_way(&core).await.id;
+        core.pause(id.clone()).await.unwrap();
+        // aria2 lets go of the file a moment after pausing.
+        let unplugged = drive.path.with_extension("unplugged");
+        while fs::rename(&drive.path, &unplugged).is_err() {
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        core.resume(id.clone()).await.unwrap();
+        assert_eq!(failed(&core).await.1, GrabError::CannotWrite);
+        assert!(!drive.path.exists(), "the folder was made again");
+
+        fs::rename(&unplugged, &drive.path).unwrap();
+        server.set(|s| s.slow = Duration::ZERO);
+        server.asked.lock().unwrap().clear();
+        core.resume(id).await.unwrap();
+        all_finished(&core, &server, &drive, 1).await;
+        let asked = server.asked.lock().unwrap().clone();
+        assert!(
+            !asked.iter().any(String::is_empty),
+            "downloaded from the start: {asked:?}"
+        );
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_whole_unnamed_file_is_named_after_a_restart_without_downloading() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        let first = core(&folder);
+        let id = downloaded_but_unnamed(&first, &server, &folder).await;
+        first.shutdown().await;
+
+        server.asked.lock().unwrap().clear();
+        let second = core(&folder);
+        second.resume(id).await.unwrap();
+        all_finished(&second, &server, &folder, 1).await;
+        assert!(server.asked.lock().unwrap().is_empty());
+        second.shutdown().await;
+    });
+}
+
+#[test]
+fn a_database_that_cannot_be_opened_is_left_alone() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        // Not a database, and one written by a newer Grab.
+        let newer = {
+            let spare = Folder::new();
+            let connection = rusqlite::Connection::open(spare.database()).unwrap();
+            connection.pragma_update(None, "user_version", 2).unwrap();
+            drop(connection);
+            fs::read(spare.database()).unwrap()
+        };
+        for contents in [b"not a database, but someone's data".repeat(200), newer] {
+            fs::write(folder.database(), &contents).unwrap();
+            let core = core(&folder);
+            let found = core.watch(Box::new(|_| {})).await;
+            assert_eq!(found, Err(GrabError::Unknown));
+            let check = core.check_link(server.link("a")).await;
+            assert_eq!(check.unwrap_err(), GrabError::Unknown);
+            assert!(!core.close_blocked().await);
+            core.shutdown().await;
+            assert!(fs::read(folder.database()).unwrap() == contents);
+        }
+    });
+}
+
+/// Run by the test below in a process of its own, which is then killed.
+#[test]
+#[ignore = "only the crash test runs this"]
+fn downloads_until_killed() {
+    let Ok(link) = std::env::var("GRAB_CRASH_LINK") else {
+        return;
+    };
+    let path = |name: &str| PathBuf::from(std::env::var(name).unwrap());
+    block_on(async {
+        let database = path("GRAB_CRASH_DATABASE");
+        let core = Core::new(aria2(), path("GRAB_CRASH_FOLDER"), &database).unwrap();
+        for number in 1..=5 {
+            start(&core, format!("{link}/{number}.bin")).await;
+        }
+        let id = process_id(&core).await;
+        fs::write(database.with_extension("aria2"), id.to_string()).unwrap();
+        tokio::time::sleep(Duration::from_secs(120)).await;
+    });
+}
+
+#[test]
+fn killing_the_process_part_way_loses_nothing() {
+    let (server, folder) = (Server::new(4 * MIB), Folder::new());
+    server.set(|s| s.slow = Duration::from_millis(250));
+    let note = folder.database().with_extension("aria2");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "downloads::tests::downloads_until_killed",
+            "--exact",
+            "--ignored",
+        ])
+        .env("GRAB_CRASH_LINK", &server.address)
+        .env("GRAB_CRASH_FOLDER", &folder.path)
+        .env("GRAB_CRASH_DATABASE", folder.database())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+
+    // Wait for the regular save of the bytes received, then kill it.
+    let start = Instant::now();
+    loop {
+        assert!(
+            start.elapsed() < Duration::from_secs(40),
+            "nothing was saved"
+        );
+        let records = Store::open(&folder.database()).and_then(|store| store.load());
+        let progressed = records.is_ok_and(|r| r.len() == 5 && r[0].received > 0);
+        if progressed && note.is_file() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    let engine: u32 = fs::read_to_string(&note).unwrap().parse().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    fs::remove_file(&note).unwrap();
+    while is_running(engine) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "aria2 outlived Grab"
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    block_on(async {
+        server.set(|s| s.slow = Duration::ZERO);
+        server.asked.lock().unwrap().clear();
+        let core = core(&folder);
+        let restored = list(&core).await;
+        assert_eq!(restored.len(), 5);
+        assert!(
+            restored.iter().all(|d| d.state == APP_CLOSED),
+            "{restored:?}"
+        );
+        assert!(restored[0].received_bytes > 0);
+        for download in &restored {
+            core.resume(download.id.clone()).await.unwrap();
+        }
+        all_finished(&core, &server, &folder, 5).await;
+        assert_eq!(
+            folder.names(),
+            ["1.bin", "2.bin", "3.bin", "4.bin", "5.bin"]
+        );
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn the_pieces_are_read_back_from_aria2s_control_file() {
+    block_on(async {
+        // Large, so that the eight connections do not all finish their first
+        // piece at the moment the file is done.
+        let (server, folder) = (Server::new(32 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let first = core(&folder);
+        start(&first, server.link("a.bin")).await;
+        let id = wait(&first, "some parts", |d| {
+            d.pieces.as_ref().is_some_and(|parts| parts.contains(&true))
+        })
+        .await
+        .id;
+        first.pause(id).await.unwrap();
+        let reported = list(&first).await.remove(0).pieces;
+        first.shutdown().await;
+        let control = folder
+            .names()
+            .into_iter()
+            .find(|name| name.ends_with(".aria2"))
+            .unwrap();
+        let control = folder.path.join(control);
+        let written = fs::read(&control).unwrap();
+
+        let shown = async || {
+            let core = core(&folder);
+            let download = list(&core).await.remove(0);
+            core.shutdown().await;
+            assert_eq!(download.state, APP_CLOSED);
+            download.pieces
+        };
+        let parts = reported.clone().unwrap();
+        assert!(parts.contains(&true) && parts.contains(&false), "{parts:?}");
+        assert_eq!(shown().await, reported, "aria2's own report");
+
+        fs::write(&control, &written[..written.len().min(20)]).unwrap();
+        assert_eq!(shown().await, None, "cut off");
+        let mut damaged = written.clone();
+        damaged[1] = 9;
+        fs::write(&control, damaged).unwrap();
+        assert_eq!(shown().await, None, "another version");
+        fs::remove_file(&control).unwrap();
+        assert_eq!(shown().await, None, "missing");
+    });
+}
+
+#[test]
+fn undo_while_a_link_is_being_checked_does_not_strand_the_download() {
+    block_on(async {
+        let (server, folder) = (Server::new(MIB), Folder::new());
+        let core = core(&folder);
+        let check = core.check_link(server.link("a.bin")).await.unwrap();
+        server.set(|s| s.status = 500);
+        core.add(check.check_id).await.unwrap();
+        let (download, _) = failed(&core).await;
+
+        server.set(|s| {
+            s.status = 200;
+            s.late = Duration::from_secs(1);
+        });
+        core.resume(download.id).await.unwrap();
+        assert_eq!(core.clear_queue().await.unwrap().removed, 1);
+        // The answer arrives while the download is cleared.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        server.set(|s| s.late = Duration::ZERO);
+        core.undo_clear_queue().await.unwrap();
+        all_finished(&core, &server, &folder, 1).await;
+        core.shutdown().await;
     });
 }

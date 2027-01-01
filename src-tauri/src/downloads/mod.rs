@@ -2,6 +2,7 @@
 
 mod aria2;
 pub mod commands;
+mod control;
 mod error;
 mod finish;
 mod link;
@@ -9,17 +10,19 @@ mod manager;
 mod model;
 mod name;
 mod pieces;
+mod store;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use reqwest::Client;
 use tokio::sync::{mpsc, oneshot};
 
 pub use error::GrabError;
 use manager::{Manager, Message, Sink};
-use model::LinkCheck;
+use model::{Cleared, LinkCheck};
+use store::Store;
 
 /// The way in to the downloads. Cheap to clone.
 #[derive(Clone)]
@@ -29,13 +32,25 @@ pub struct Core {
 }
 
 impl Core {
-    /// `program` is aria2c.exe and `folder` is where files are saved at first.
-    /// aria2 itself starts with the first download.
-    pub fn new(program: PathBuf, folder: PathBuf) -> Result<Core, GrabError> {
+    /// `program` is aria2c.exe, `folder` is where files are saved until the
+    /// user chooses, and `database` is the download list. aria2 itself starts
+    /// with the first download.
+    ///
+    /// If the database cannot be opened it is left alone, and every request
+    /// fails, so that the screens say the list cannot be loaded.
+    pub fn new(program: PathBuf, folder: PathBuf, database: &Path) -> Result<Core, GrabError> {
         let client = link::client()?;
         let (outbox, inbox) = mpsc::channel(64);
-        let manager = Manager::new(inbox, outbox.downgrade(), client.clone(), program, folder);
-        tauri::async_runtime::spawn(manager.run());
+        let weak = outbox.downgrade();
+        let manager = Store::open(database)
+            .and_then(|store| Manager::new(inbox, weak, client.clone(), program, folder, store));
+        match manager {
+            Ok(manager) => {
+                tauri::async_runtime::spawn(manager.run());
+            }
+            // The inbox is dropped here, which is what makes requests fail.
+            Err(error) => eprintln!("could not open the download list: {error}"),
+        }
         Ok(Core { outbox, client })
     }
 
@@ -87,6 +102,18 @@ impl Core {
         self.ask(|reply| Message::Remove(id, reply)).await
     }
 
+    async fn clear_queue(&self) -> Result<Cleared, GrabError> {
+        self.ask(Message::ClearQueue).await
+    }
+
+    async fn undo_clear_queue(&self) -> Result<(), GrabError> {
+        self.ask(Message::UndoClear).await
+    }
+
+    async fn clear_finished(&self) -> Result<(), GrabError> {
+        self.ask(Message::ClearFinished).await
+    }
+
     async fn file_to_show(&self, id: String) -> Result<PathBuf, GrabError> {
         self.ask(|reply| Message::FileToShow(id, reply)).await
     }
@@ -94,6 +121,11 @@ impl Core {
     /// True if Grab should stay open. The screens have then been told why.
     pub async fn close_blocked(&self) -> bool {
         self.ask(Message::CloseBlocked).await.unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    async fn crash(&self) {
+        let _ = self.ask(Message::Crash).await;
     }
 
     /// Stops aria2 and drops what could not be resumed anyway.

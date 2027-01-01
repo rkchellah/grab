@@ -11,7 +11,11 @@ pub fn run() -> tauri::Result<()> {
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
             let folder = app.path().download_dir()?;
-            let core = Core::new(program, folder).map_err(|_| "could not start the downloads")?;
+            let data = app.path().app_local_data_dir()?;
+            // If this fails, opening the database fails and says so.
+            let _ = std::fs::create_dir_all(&data);
+            let core = Core::new(program, folder, &data.join("grab.db"))
+                .map_err(|_| "could not start the downloads")?;
             app.manage(core);
             Ok(())
         })
@@ -24,6 +28,9 @@ pub fn run() -> tauri::Result<()> {
             commands::pause_download,
             commands::resume_download,
             commands::remove_download,
+            commands::clear_queue,
+            commands::undo_clear_queue,
+            commands::clear_finished,
             commands::show_in_folder,
             commands::close_app,
         ])
