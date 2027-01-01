@@ -34,6 +34,18 @@ export function useNearbyFocus() {
     return at < 0 ? list.length : at;
   };
 
+  // Whether focusing this would be seen without scrolling: all of a button, or
+  // a good part of a row.
+  const inView = (element: HTMLElement) => {
+    const list = root.current?.querySelector("main")?.getBoundingClientRect();
+    if (!list) return false;
+    const box = element.getBoundingClientRect();
+    const needed = Math.min(box.height, 20);
+    return element.tagName === "BUTTON"
+      ? box.top >= list.top && box.bottom <= list.bottom
+      : box.bottom - list.top >= needed && list.bottom - box.top >= needed;
+  };
+
   useLayoutEffect(() => {
     const was = held.current;
     if (!was) return;
@@ -45,16 +57,23 @@ export function useNearbyFocus() {
     // Something else, such as Undo or a dialog, has the keyboard.
     if (document.activeElement !== document.body) return;
     const same = list.find((row) => row.dataset.row === was.row);
-    const row = same ?? list[Math.min(was.at, list.length - 1)];
-    // Never lands on Cancel or Remove of another row: a second Enter would
-    // take that one too.
-    const target = row
-      ? ((same &&
-          row.querySelector<HTMLElement>(`[data-slot="${was.slot}"]`)) ??
-        row.querySelector<HTMLElement>('[data-slot="main"]') ??
-        row)
+    const near = list[Math.min(was.at, list.length - 1)];
+    const safe = (row: HTMLElement) =>
+      row.querySelector<HTMLElement>('[data-slot="main"]') ?? row;
+    // Best first. None lands on Cancel or Remove of another row: a second
+    // Enter would take that one too. A row itself does nothing on Enter, so it
+    // is what gets the keyboard when its row has moved out of sight.
+    const wanted = [
+      same?.querySelector<HTMLElement>(`[data-slot="${was.slot}"]`),
+      same && safe(same),
+      near && (same ? near : safe(near)),
+      ...list,
+    ];
+    const target = list.length
+      ? wanted.find((element) => element && inView(element))
       : root.current?.querySelector<HTMLElement>("main button");
-    target?.focus();
+    // The list must stay where the person scrolled it.
+    target?.focus({ preventScroll: true });
   });
 
   return {

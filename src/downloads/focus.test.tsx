@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Download, Update } from "./contract";
 import { button, rows, show } from "./testing";
 
@@ -109,5 +109,68 @@ describe("Try again", () => {
       }),
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+// jsdom has no layout, so these give each element a place on the page. The list
+// is 400 px tall, and focusing something out of sight scrolls to it, as a
+// browser does.
+describe("a list that has been scrolled", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function layOut(top: (element: Element) => number) {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (this.tagName === "MAIN") return new DOMRect(0, 0, 600, 400);
+        return new DOMRect(0, top(this), 600, 20);
+      },
+    );
+    const main = screen.getByRole("main");
+    main.scrollTop = 188;
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options?: FocusOptions,
+    ) {
+      if (!options?.preventScroll) main.scrollTop = 0;
+      focus.call(this, options);
+    });
+    return main;
+  }
+
+  const finish = (list: Download[], id: string): Update => ({
+    type: "list",
+    downloads: list.map((d) =>
+      d.id === id ? { ...d, state: { status: "finished", finishedAt: 0 } } : d,
+    ),
+  });
+
+  it("stays where it is when a download finishes", () => {
+    const { list, send } = show("together");
+    const running = list()[0] as Download;
+    button(`Pause: ${running.name}`).focus();
+    const main = layOut(() => 100);
+    send(finish(list(), running.id));
+    expect(main.scrollTop).toBe(188);
+    expect(document.activeElement).toBe(
+      button(`Show in folder: ${running.name}`),
+    );
+  });
+
+  it("keeps the keyboard in sight when its row moves out of sight", () => {
+    const { list, send } = show("together");
+    const running = list()[0] as Download;
+    button(`Pause: ${running.name}`).focus();
+    const main = layOut((element) =>
+      element.closest("[data-row]")?.getAttribute("data-row") === running.id
+        ? 900
+        : 100,
+    );
+    send(finish(list(), running.id));
+    expect(main.scrollTop).toBe(188);
+    const focused = document.activeElement as HTMLElement;
+    // A row itself, so a second Enter does nothing to another download.
+    expect(focused.tagName).toBe("LI");
+    expect(focused.getBoundingClientRect().top).toBe(100);
   });
 });
