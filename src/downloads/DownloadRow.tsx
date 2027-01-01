@@ -112,6 +112,7 @@ function Actions({
     <button
       key={slot}
       type="button"
+      data-slot={slot}
       className={style}
       aria-label={`${label}: ${download.name}`}
       onClick={() => act(download)}
@@ -146,7 +147,12 @@ export function DownloadRow({
 }) {
   const { state, name } = download;
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,300px)_128px_150px] items-center gap-x-5 border-line border-b py-[11px] pr-3 pl-5 group-last/group:last:border-b-0 max-[800px]:grid-cols-[minmax(0,1fr)_140px] max-[800px]:gap-y-2">
+    <li
+      data-row={download.id}
+      // Takes the keyboard when a row has no safe button to give it to.
+      tabIndex={-1}
+      className="grid grid-cols-[minmax(0,1fr)_minmax(0,300px)_128px_150px] items-center gap-x-5 border-line border-b py-[11px] pr-3 pl-5 group-last/group:last:border-b-0 focus-visible:-outline-offset-2 max-[800px]:grid-cols-[minmax(0,1fr)_140px] max-[800px]:gap-y-2"
+    >
       <div className="min-w-0 max-[800px]:col-start-1 max-[800px]:row-start-1">
         <div className="truncate font-semibold" title={name}>
           {name}
