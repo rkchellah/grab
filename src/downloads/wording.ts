@@ -4,7 +4,6 @@ import { formatSize } from "./format";
 
 const ERROR_KINDS: Record<GrabError["kind"], true> = {
   invalidLink: true,
-  webPage: true,
   notFound: true,
   accessDenied: true,
   network: true,
@@ -40,17 +39,11 @@ function diskFull(error: Extract<GrabError, { kind: "diskFull" }>): string {
   return `Drive ${error.drive} is full. Free ${space}`;
 }
 
-// Only checking a new link gives this, so the row and button texts reuse it.
-const WEB_PAGE =
-  "This link is a web page, not a file. Grab cannot download videos from websites yet.";
-
 /** Shown under the link field, and for anything else in the add dialog. */
 export function linkErrorText(error: GrabError): string {
   switch (error.kind) {
     case "invalidLink":
       return "This is not a link Grab can use. It has to start with http:// or https://.";
-    case "webPage":
-      return WEB_PAGE;
     case "notFound":
       return "There is no file at this link. Check the address and try again.";
     case "accessDenied":
@@ -79,8 +72,6 @@ function failureReason(download: Download, error: GrabError): string {
   switch (error.kind) {
     case "invalidLink":
       return "This link does not work. Copy it again from the page you got it from.";
-    case "webPage":
-      return WEB_PAGE;
     case "notFound":
       return "The file is no longer at this link. Check the page you got it from for a new one.";
     case "accessDenied":

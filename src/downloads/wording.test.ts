@@ -5,7 +5,6 @@ import { commandErrorText, failureText, linkErrorText } from "./wording";
 
 const errors: Record<GrabError["kind"], GrabError> = {
   invalidLink: { kind: "invalidLink" },
-  webPage: { kind: "webPage" },
   notFound: { kind: "notFound" },
   accessDenied: { kind: "accessDenied" },
   network: { kind: "network" },
@@ -53,12 +52,6 @@ test.each(Object.values(errors))(
 
 test("a changed file is not said to be kept", () => {
   expect(failureText(download(true), errors.fileChanged)).not.toContain("kept");
-});
-
-test("a web page gets the approved message", () => {
-  expect(linkErrorText(errors.webPage)).toBe(
-    "This link is a web page, not a file. Grab cannot download videos from websites yet.",
-  );
 });
 
 test("sizes, speeds and times", () => {
