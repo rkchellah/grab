@@ -1,5 +1,5 @@
-// Stands in for the Rust side until T7, which replaces this file with the real
-// commands. The address picks what it holds: #running, #failed and so on.
+// Stands in for the Rust side in tests and in `npm run dev` in a browser. The
+// scene picks what it holds: running, failed and so on.
 import type { Backend, Download, GrabError, Update } from "./contract";
 
 const MB = 1024 * 1024;
@@ -36,6 +36,8 @@ type File = {
   canResume: boolean;
 };
 
+// Marked as pure, so that a build which never uses the fake can drop its files.
+/* @__NO_SIDE_EFFECTS__ */
 const file = (
   name: string,
   host: string,
@@ -293,7 +295,3 @@ export function createFakeBackend(scene = "together"): FakeBackend {
     closeApp: () => Promise.resolve(),
   };
 }
-
-/** The one line the screens use. T7 swaps it for the real backend. */
-export const createBackend = (): Backend =>
-  createFakeBackend(window.location.hash.slice(1) || undefined);
