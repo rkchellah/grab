@@ -10,17 +10,56 @@ use crate::downloads::{Choice, Found, GrabError, Offer};
 const SMALL: u32 = 480;
 const LONGEST_TITLE: usize = 1000;
 
-/// A lookup and, for each offer in it, what to pass to `yt-dlp -f`.
+/// What one offer downloads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Selection {
+    /// What to pass to `yt-dlp -f`: one format id, or two joined with `+`.
+    pub format: String,
+    /// The exact size of each part, where the site gives it. Estimates change
+    /// from one lookup to the next, so they are not kept here.
+    sizes: Vec<Option<u64>>,
+}
+
+impl Selection {
+    /// One line for each part: its format id and size.
+    pub fn describe(&self) -> String {
+        let parts = self.format.split('+').zip(&self.sizes);
+        parts
+            .map(|(id, size)| match size {
+                Some(size) => format!("{id} {size}\n"),
+                None => format!("{id}\n"),
+            })
+            .collect()
+    }
+
+    /// Whether partial files made from `earlier`, another `describe`, can be
+    /// carried on with this: the same formats, of no size known to differ.
+    pub fn continues(&self, earlier: &str) -> bool {
+        let now = self.describe();
+        let split = |line: &str| match line.split_once(' ') {
+            Some((id, size)) => (id.to_string(), Some(size.to_string())),
+            None => (line.to_string(), None),
+        };
+        now.lines().count() == earlier.lines().count()
+            && now.lines().map(split).zip(earlier.lines().map(split)).all(
+                |((id, size), (old_id, old_size))| {
+                    id == old_id && (size.is_none() || old_size.is_none() || size == old_size)
+                },
+            )
+    }
+}
+
+/// A lookup and what each offer in it downloads.
 #[derive(Debug)]
 pub struct Looked {
     pub found: Found,
-    selectors: Vec<String>,
+    selections: Vec<Selection>,
 }
 
 impl Looked {
-    /// The selector for a choice. A site that has dropped the smaller file
-    /// gives its best one instead.
-    pub fn selector(&self, choice: Choice) -> Result<&str, GrabError> {
+    /// What a choice downloads. A site that has dropped the smaller file gives
+    /// its best one instead.
+    pub fn selection(&self, choice: Choice) -> Result<&Selection, GrabError> {
         let position = |wanted| {
             let offers = &self.found.choices;
             offers.iter().position(|offer| offer.choice == wanted)
@@ -30,8 +69,7 @@ impl Looked {
             None if choice == Choice::Small => position(Choice::Best),
             None => None,
         };
-        at.and_then(|at| self.selectors.get(at))
-            .map(String::as_str)
+        at.and_then(|at| self.selections.get(at))
             .ok_or(GrabError::NoVideo)
     }
 }
@@ -45,6 +83,8 @@ struct Format<'a> {
     plays: bool,
     side: Option<u32>,
     bytes: Option<u64>,
+    /// The size when it is not an estimate.
+    exact: Option<u64>,
     /// yt-dlp lists formats from worst to best.
     rank: usize,
 }
@@ -90,6 +130,7 @@ fn read(value: &Value, rank: usize) -> Option<Format<'_>> {
         bytes: number("filesize")
             .or_else(|| number("filesize_approx"))
             .map(|bytes| bytes as u64),
+        exact: number("filesize").map(|bytes| bytes as u64),
         rank,
     })
 }
@@ -111,25 +152,26 @@ impl Pair<'_> {
         (self.plays(), side, self.sound.is_none(), self.picture.rank)
     }
 
-    fn offer(&self, choice: Choice) -> (Offer, String) {
+    fn offer(&self, choice: Choice) -> (Offer, Selection) {
         let (id, bytes) = (self.picture.id, self.picture.bytes);
-        let (selector, total_bytes) = match self.sound {
+        let (format, sizes, total_bytes) = match self.sound {
             Some(sound) => (
                 format!("{id}+{}", sound.id),
+                vec![self.picture.exact, sound.exact],
                 bytes.zip(sound.bytes).map(|(a, b)| a.saturating_add(b)),
             ),
-            None => (id.to_string(), bytes),
+            None => (id.to_string(), vec![self.picture.exact], bytes),
         };
         let offer = Offer {
             choice,
             height: self.picture.side,
             total_bytes,
         };
-        (offer, selector)
+        (offer, Selection { format, sizes })
     }
 }
 
-fn offers(formats: &[Format]) -> Vec<(Offer, String)> {
+fn offers(formats: &[Format]) -> Vec<(Offer, Selection)> {
     let audio = formats
         .iter()
         .filter(|format| format.sound && !format.picture)
@@ -166,15 +208,19 @@ fn offers(formats: &[Format]) -> Vec<(Offer, String)> {
         .filter(|pair| pair.sound.is_none() && pair.picture.sound && pair.plays())
         .min_by_key(|pair| (pair.picture.side.unwrap_or(u32::MAX), pair.picture.rank));
     let sound = alone
-        .map(|audio| (audio.id, audio.bytes))
-        .or_else(|| inside.map(|pair| (pair.picture.id, None)));
-    if let Some((id, total_bytes)) = sound {
+        .map(|audio| (*audio, audio.bytes))
+        .or_else(|| inside.map(|pair| (pair.picture, None)));
+    if let Some((from, total_bytes)) = sound {
         let offer = Offer {
             choice: Choice::Sound,
             height: None,
             total_bytes,
         };
-        offers.push((offer, id.to_string()));
+        let selection = Selection {
+            format: from.id.to_string(),
+            sizes: vec![from.exact],
+        };
+        offers.push((offer, selection));
     }
     offers
 }
@@ -200,7 +246,7 @@ pub fn parse(json: &[u8], in_playlist: bool) -> Result<Looked, GrabError> {
         .enumerate()
         .filter_map(|(rank, value)| read(value, rank))
         .collect();
-    let (choices, selectors): (Vec<_>, Vec<_>) = offers(&formats).into_iter().unzip();
+    let (choices, selections): (Vec<_>, Vec<_>) = offers(&formats).into_iter().unzip();
     if choices.is_empty() {
         return Err(GrabError::NoVideo);
     }
@@ -218,7 +264,7 @@ pub fn parse(json: &[u8], in_playlist: bool) -> Result<Looked, GrabError> {
             in_playlist,
             choices,
         },
-        selectors,
+        selections,
     })
 }
 
@@ -237,8 +283,8 @@ mod tests {
         let offers = looked.found.choices.iter();
         offers
             .map(|o| {
-                let selector = looked.selector(o.choice).unwrap();
-                (o.choice, o.height, o.total_bytes, selector)
+                let selector = &looked.selection(o.choice).unwrap().format;
+                (o.choice, o.height, o.total_bytes, selector.as_str())
             })
             .collect()
     }
@@ -315,8 +361,22 @@ mod tests {
             summary(&found),
             [(Choice::Best, Some(720), None, "247+251")]
         );
-        assert_eq!(found.selector(Choice::Small), Ok("247+251"));
-        assert_eq!(found.selector(Choice::Sound), Err(GrabError::NoVideo));
+        let small = found.selection(Choice::Small).unwrap();
+        assert_eq!(small.format, "247+251");
+        assert_eq!(found.selection(Choice::Sound), Err(GrabError::NoVideo));
+    }
+
+    #[test]
+    fn only_the_same_formats_carry_on() {
+        let pick = |size: Value| {
+            let found = looked(json!([{ "format_id": "hd", "ext": "mp4", "filesize": size }]));
+            found.selection(Choice::Best).unwrap().clone()
+        };
+        let (known, unknown) = (pick(json!(5)), pick(Value::Null));
+        assert!(known.continues("hd 5\n") && known.continues("hd\n"));
+        assert!(unknown.continues("hd 5\n"));
+        assert!(!known.continues("hd 6\n") && !known.continues("sd 5\n"));
+        assert!(!known.continues("") && !known.continues("hd 5\nm4a 1\n"));
     }
 
     #[test]

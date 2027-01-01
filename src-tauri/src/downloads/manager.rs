@@ -321,9 +321,15 @@ impl Manager {
     fn persist(&mut self, bytes_too: bool) {
         for job in &mut self.jobs {
             let mut record = job.record();
-            let running = matches!(job.state, DownloadState::Running { .. });
-            if let (false, true, Some(saved)) = (bytes_too, running, &job.saved) {
+            let moving = matches!(
+                job.state,
+                DownloadState::Running { .. } | DownloadState::Joining
+            );
+            if let (false, true, Some(saved)) = (bytes_too, moving, &job.saved) {
                 record.received = saved.received;
+                // A video's size is an estimate that changes on each tick,
+                // which would write the row every time (BUG-0009).
+                record.facts.total = saved.facts.total;
             }
             if job.saved.as_ref() == Some(&record) {
                 continue;
@@ -1108,7 +1114,10 @@ impl Manager {
             let job = &mut self.jobs[index];
             let Some(task) = &job.task else { continue };
             let (speed, joining, ended) = {
-                let progress = task.progress.lock();
+                let mut progress = task.progress.lock();
+                if std::mem::take(&mut progress.started_over) {
+                    job.received = 0;
+                }
                 job.received = job.received.max(progress.received);
                 job.facts.total = progress.total.or(job.facts.total);
                 (progress.speed, progress.joining, progress.ended.clone())

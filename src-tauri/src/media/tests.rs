@@ -142,8 +142,49 @@ fn stopping_ends_the_helper_and_what_it_started() {
         let _ = task.await;
         stand.assert_child_is_dead();
         // What had arrived is there to carry on from.
-        let part = fs::metadata(stand.folder.path.join("part/part.137")).unwrap();
-        assert_eq!(part.len(), 200);
+        let part = stand.folder.path.join("part/video.mp4.f137.part");
+        assert_eq!(fs::metadata(part).unwrap().len(), 200);
+        // The lookup holds private links, and does not stay behind.
+        assert!(!stand.folder.path.join("part/info.json").exists());
+    });
+}
+
+/// Stops a download part way, then carries on in a Grab that has to look the
+/// video up again. Returns the finished file, and whether it started over.
+async fn resumed(mode: &str) -> (Vec<u8>, bool) {
+    let stand = Stand::new();
+    let videos = stand.videos.clone();
+    let work = videos.download(stand.request(mode, Choice::Best), Shared::default());
+    let task = spawn(work);
+    stand.wait_for_child();
+    task.abort();
+    let _ = task.await;
+
+    let progress = Shared::default();
+    let request = stand.request(mode, Choice::Best);
+    let later = stand_in(&stand.folder);
+    later.download(request, progress.clone()).await.unwrap();
+    let started_over = progress.lock().started_over;
+    let file = fs::read(stand.folder.path.join("part/video.mp4")).unwrap();
+    (file, started_over)
+}
+
+#[test]
+fn another_format_is_not_joined_to_the_old_part() {
+    block_on(async {
+        let (file, started_over) = resumed("other-format").await;
+        assert!(file == vec![b'b'; 800], "the two formats were joined");
+        assert!(started_over);
+    });
+}
+
+#[test]
+fn a_format_of_another_size_starts_again() {
+    block_on(async {
+        // None of the bytes kept from the run that expected 800, not 900.
+        let (file, started_over) = resumed("other-size").await;
+        assert_eq!(file.len(), 900);
+        assert!(started_over, "the old part was carried on");
     });
 }
 

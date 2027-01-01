@@ -189,6 +189,15 @@ fn choice_text(choice: Choice) -> Option<String> {
     value.as_str().map(str::to_string)
 }
 
+/// The form Grab gives its partial files and folders, `.grab-<hex>.part`.
+/// Whatever has this name is deleted, so nothing else is accepted: a damaged
+/// database must not point at a folder of the user's.
+fn is_part_name(name: &str) -> bool {
+    name.strip_prefix(".grab-")
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 /// A name that stays inside its folder.
 fn is_file_name(name: &str) -> bool {
     let mut parts = Path::new(name).components();
@@ -203,8 +212,7 @@ fn record(row: &SqlRow) -> rusqlite::Result<Record> {
     if !is_file_name(&name) {
         return Err(invalid(5));
     }
-    let is_part = temporary.starts_with(".grab-") && temporary.ends_with(".part");
-    if !is_file_name(&temporary) || !is_part {
+    if !is_part_name(&temporary) {
         return Err(invalid(7));
     }
     let state = match row.get::<_, String>(13)?.as_str() {

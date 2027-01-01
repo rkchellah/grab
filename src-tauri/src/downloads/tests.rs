@@ -1683,6 +1683,8 @@ struct FakeVideos {
     /// Waits here, with half of the video written.
     hold: AtomicBool,
     join: AtomicBool,
+    /// The estimate of the size changes all the time, as yt-dlp's can.
+    wobble: AtomicBool,
 }
 
 const VIDEO_BYTES: usize = 6000;
@@ -1742,6 +1744,10 @@ impl VideoHelper for FakeVideos {
             progress.lock().received = (VIDEO_BYTES / 2) as u64;
             while self.hold.load(Ordering::SeqCst) {
                 progress.lock().joining = self.join.load(Ordering::SeqCst);
+                if self.wobble.load(Ordering::SeqCst) {
+                    let mut progress = progress.lock();
+                    progress.total = Some(progress.total.unwrap_or(VIDEO_BYTES as u64) + 1);
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             // The last byte says whether this carried on from an earlier run.
@@ -1982,5 +1988,51 @@ fn a_list_from_the_version_before_videos_still_opens() {
             (records[0].name.as_str(), records[0].video),
             ("a.zip", None)
         );
+    }
+}
+
+#[test]
+fn a_changing_estimate_is_not_written_on_every_tick() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        videos.hold.store(true, Ordering::SeqCst);
+        videos.wobble.store(true, Ordering::SeqCst);
+        let core = with_videos(&folder, videos.clone());
+        start_video(&core, &server.link("video"), Choice::Best).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = writes(&folder);
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let count = writes(&folder) - before;
+        // One row, saved every five seconds.
+        assert!((1..=3).contains(&count), "{count} writes in 10 s");
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn only_grabs_own_folder_names_are_read_from_the_database() {
+    let folder = Folder::new();
+    let connection = rusqlite::Connection::open(folder.database()).unwrap();
+    drop(Store::open(&folder.database()).unwrap());
+    for (temporary, fine) in [
+        (".grab-0a1f.part", true),
+        (".grab-my photos.part", false),
+        (".grab-.part", false),
+        (".grab-../x.part", false),
+        ("Documents", false),
+    ] {
+        connection
+            .execute(
+                "INSERT OR REPLACE INTO downloads (id, position, host, folder, name,
+                     server_name, temporary, received_bytes, can_resume, status,
+                     start_over, downloaded)
+                 VALUES ('a', 1, 'h', 'f', 'n', 'n', ?1, 0, 1, 'paused', 0, 0)",
+                [temporary],
+            )
+            .unwrap();
+        let loaded = Store::open(&folder.database()).unwrap().load();
+        assert_eq!(loaded.is_ok(), fine, "{temporary}");
     }
 }

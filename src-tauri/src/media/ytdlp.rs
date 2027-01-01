@@ -47,13 +47,16 @@ pub struct Programs {
     pub scratch: PathBuf,
 }
 
-/// A folder for one run, removed when it ends. A killed yt-dlp.exe cannot
-/// remove what it unpacked, so it unpacks here.
-struct Scratch(PathBuf);
+/// A file or folder that is removed when this is dropped.
+pub struct Removed(pub PathBuf);
 
-impl Drop for Scratch {
+impl Drop for Removed {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = if self.0.is_dir() {
+            fs::remove_dir_all(&self.0)
+        } else {
+            fs::remove_file(&self.0)
+        };
     }
 }
 
@@ -93,8 +96,9 @@ impl Programs {
             return Err(GrabError::VideoHelper);
         }
         let name = random_hex(8).ok_or(GrabError::Unknown)?;
-        // Declared before the tree, so removed after the programs are gone.
-        let temporary = Scratch(self.scratch.join(name));
+        // Declared before the tree, so removed after the programs are gone. A
+        // killed yt-dlp.exe cannot remove what it unpacked, so it unpacks here.
+        let temporary = Removed(self.scratch.join(name));
         fs::create_dir_all(&temporary.0).map_err(|_| GrabError::CannotWrite)?;
         let mut command = self.command(&temporary.0);
         command.args(arguments);

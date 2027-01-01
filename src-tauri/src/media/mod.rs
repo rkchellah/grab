@@ -17,13 +17,15 @@ use reqwest::Url;
 use tokio::time::timeout;
 
 use crate::downloads::{Boxed, Found, GrabError, Request, Shared, VideoHelper};
-use formats::Looked;
-use ytdlp::Programs;
+use formats::{Looked, Selection};
+use ytdlp::{Programs, Removed};
 
 /// How long one lookup may take.
 const LOOKUP: Duration = Duration::from_secs(60);
 /// How long a lookup is used again. Its media links expire after some hours.
 const REMEMBERED: Duration = Duration::from_secs(5 * 60);
+/// In a download's folder: what its partial files were made from.
+const MADE_FROM: &str = "formats";
 /// A real lookup is tens of kilobytes.
 const LARGEST_LOOKUP: u64 = 16 * 1024 * 1024;
 
@@ -109,9 +111,11 @@ impl Videos {
         request: &Request,
         progress: &Shared,
     ) -> Result<(), GrabError> {
-        let selector = lookup.looked.selector(request.choice)?;
-        let info = request.folder.join("info.json");
-        fs::write(&info, &lookup.json).map_err(|_| GrabError::CannotWrite)?;
+        let selection = lookup.looked.selection(request.choice)?;
+        prepare(&request.folder, selection, progress)?;
+        // Removed when this ends or is stopped, after the programs are gone.
+        let info = Removed(request.folder.join("info.json"));
+        fs::write(&info.0, &lookup.json).map_err(|_| GrabError::CannotWrite)?;
 
         let mut arguments: Vec<OsString> = [
             "--load-info-json",
@@ -124,7 +128,7 @@ impl Videos {
             "--progress-template",
             "postprocess:GRABPP|%(progress.postprocessor)s",
             "-f",
-            selector,
+            &selection.format,
         ]
         .map(Into::into)
         .into();
@@ -141,20 +145,38 @@ impl Videos {
         };
         arguments.extend(after.iter().map(Into::into));
 
-        let mut parts = Parts::new(selector.split('+').count());
-        let ran = self
-            .programs
+        let mut parts = Parts::new(selection.format.split('+').count());
+        self.programs
             .run(arguments, Some(&request.folder), 4096, |line| {
                 parts.read(&String::from_utf8_lossy(line), &mut progress.lock());
             })
-            .await;
-        let _ = fs::remove_file(info);
-        ran?;
+            .await?;
         if !request.folder.join(request.choice.file_name()).is_file() {
             return Err(GrabError::VideoHelper);
         }
         Ok(())
     }
+}
+
+/// Empties the folder unless what is in it was made from the same formats.
+/// yt-dlp would carry on any partial file of the same name, and for a single
+/// format the name does not say which format it is, so two videos would be
+/// joined into one broken file (BUG-0008).
+fn prepare(folder: &Path, selection: &Selection, progress: &Shared) -> Result<(), GrabError> {
+    let made_from = folder.join(MADE_FROM);
+    let same = fs::read_to_string(&made_from).is_ok_and(|earlier| selection.continues(&earlier));
+    if !same {
+        let used = fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
+        if used {
+            fs::remove_dir_all(folder)
+                .and_then(|()| fs::create_dir(folder))
+                .map_err(|_| GrabError::CannotWrite)?;
+            let mut progress = progress.lock();
+            progress.received = 0;
+            progress.started_over = true;
+        }
+    }
+    fs::write(made_from, selection.describe()).map_err(|_| GrabError::CannotWrite)
 }
 
 /// The bytes of each part, from the progress lines.

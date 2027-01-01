@@ -7,6 +7,7 @@ import {
   appendFileSync,
   existsSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 
@@ -44,29 +45,39 @@ if (lookingUp) {
     beat();
     await wait(60_000);
   }
+  // A site with whole files only, which offers others the second time.
+  const again = runs.includes("lookup");
+  const whole = {
+    format_id: mode === "other-format" && again ? "h264_b" : "h264_a",
+    ext: "mp4",
+    vcodec: "h264",
+    acodec: "aac",
+    filesize: mode === "other-size" && again ? 900 : 800,
+  };
+  const separate = [
+    {
+      format_id: "140",
+      ext: "m4a",
+      vcodec: "none",
+      acodec: "mp4a.40.2",
+      filesize: 400,
+    },
+    {
+      format_id: "137",
+      ext: "mp4",
+      vcodec: "avc1.64",
+      acodec: "none",
+      width: 1280,
+      height: 720,
+      filesize: 800,
+    },
+  ];
   say(
     JSON.stringify({
       title: "A title",
       duration: 3,
       mode,
-      formats: [
-        {
-          format_id: "140",
-          ext: "m4a",
-          vcodec: "none",
-          acodec: "mp4a.40.2",
-          filesize: 400,
-        },
-        {
-          format_id: "137",
-          ext: "mp4",
-          vcodec: "avc1.64",
-          acodec: "none",
-          width: 1280,
-          height: 720,
-          filesize: 800,
-        },
-      ],
+      formats: mode.startsWith("other") ? [whole] : separate,
     }),
   );
 } else {
@@ -74,18 +85,26 @@ if (lookingUp) {
   if (mode === "expired" && !runs.includes("download")) {
     fail("unable to download video data: HTTP Error 403: Forbidden");
   }
+  const info = JSON.parse(readFileSync("info.json", "utf8"));
   const parts = after("-f").split("+");
-  const progress = (id, done, size) =>
-    say(`GRAB|${id}|downloading|${done}|${size}|NA|1000`);
+  const out = after("-o").replace(
+    "%(ext)s",
+    options.includes("-x") ? "m4a" : "mp4",
+  );
+  // yt-dlp puts the format in a partial file's name only when it will join.
+  const name = (id) =>
+    parts.length > 1 ? `${out}.f${id}.part` : `${out}.part`;
   for (const id of parts) {
-    const size = id === "137" ? 800 : 400;
-    const file = `part.${id}`;
+    const size = info.formats.find((f) => f.format_id === id).filesize;
+    // Each format has bytes of its own, so that a mix can be seen.
+    const byte = id.at(-1);
+    const file = name(id);
     let done = existsSync(file) ? readFileSync(file).length : 0;
     while (done < size) {
-      appendFileSync(file, Buffer.alloc(100, id));
+      appendFileSync(file, Buffer.alloc(100, byte));
       done += 100;
-      progress(id, done, size);
-      if (mode === "slow" && done === 200) {
+      say(`GRAB|${id}|downloading|${done}|${size}|NA|1000`);
+      if (!runs.includes("download") && mode !== "ok" && done === 200) {
         beat();
         await wait(60_000);
       }
@@ -94,9 +113,6 @@ if (lookingUp) {
     say(`GRAB|${id}|finished|NA|${size}|NA|NA`);
   }
   if (parts.length > 1) say("GRABPP|Merger");
-  const whole = Buffer.concat(parts.map((id) => readFileSync(`part.${id}`)));
-  writeFileSync(
-    after("-o").replace("%(ext)s", options.includes("-x") ? "m4a" : "mp4"),
-    whole,
-  );
+  writeFileSync(out, Buffer.concat(parts.map((id) => readFileSync(name(id)))));
+  for (const id of parts) rmSync(name(id));
 }
