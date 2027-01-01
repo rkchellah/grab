@@ -122,6 +122,15 @@ fn videos_from_the_real_sites() {
                 };
                 if let Some(done) = done {
                     let file = folder.path.join(&done.name);
+                    // Plays it through, which a mix of two formats does not.
+                    let played = Command::new(programs.join("ffmpeg.exe"))
+                        .args(["-v", "error", "-i"])
+                        .arg(&file)
+                        .args(["-f", "null", "-"])
+                        .output()
+                        .unwrap();
+                    let errors = String::from_utf8_lossy(&played.stderr).lines().count();
+                    println!("    plays through with {errors} errors from FFmpeg");
                     println!(
                         "  {:?}: {} bytes, {}, paused on the way: {}",
                         offer.choice,

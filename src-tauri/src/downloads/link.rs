@@ -51,7 +51,6 @@ pub fn parse(link: &str) -> Result<Url, GrabError> {
     Ok(url)
 }
 
-/// Requests the first byte only, which also shows whether ranges work.
 /// What a new link leads to.
 pub enum Target {
     File(Box<Facts>),
@@ -74,7 +73,8 @@ pub async fn check(client: &Client, link: &str) -> Result<Facts, GrabError> {
     Ok(ask(client, link).await?.0)
 }
 
-/// What the server says, and whether it answered with a web page.
+/// What the server says, and whether it answered with a web page. Requests the
+/// first byte only, which also shows whether ranges work.
 async fn ask(client: &Client, link: &str) -> Result<(Facts, bool), GrabError> {
     let url = parse(link)?;
     let host = url.host_str().unwrap_or_default().to_string();

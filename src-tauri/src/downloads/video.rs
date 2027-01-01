@@ -66,6 +66,8 @@ pub struct Progress {
     pub speed: u64,
     /// Both parts have arrived and are being put together.
     pub joining: bool,
+    /// What had arrived could not be carried on from, and was deleted.
+    pub started_over: bool,
     /// Set once, when the helper has stopped.
     pub ended: Option<Result<(), GrabError>>,
 }
