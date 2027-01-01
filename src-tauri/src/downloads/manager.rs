@@ -66,6 +66,8 @@ struct Job {
     engine_id: Option<String>,
     /// The part on disk cannot be continued.
     start_over: bool,
+    /// All of the file arrived, but it could not be given its name.
+    downloaded: bool,
 }
 
 impl Job {
@@ -281,8 +283,16 @@ impl Manager {
             },
             engine_id: None,
             start_over: false,
+            downloaded: false,
         };
-        job.engine_id = Some(self.begin(&job).await?);
+        match self.begin(&job).await {
+            Ok(engine_id) => job.engine_id = Some(engine_id),
+            Err(error) => {
+                // Starting again may have failed the downloads aria2 had.
+                self.send_list();
+                return Err(error);
+            }
+        }
         self.checks.retain(|check| check.id != check_id);
         self.jobs.push(job);
         self.send_list();
@@ -336,6 +346,12 @@ impl Manager {
         ) {
             return Err(GrabError::OutOfDate);
         }
+        // Nothing is left to download, so do not ask the server or start over.
+        if job.downloaded && job.part().is_file() {
+            self.name_file(index);
+            self.send_list();
+            return Ok(());
+        }
         job.state = DownloadState::Queued;
         let (id, link) = (job.id.clone(), job.link.clone());
         self.ask_server(link, move |facts| {
@@ -384,16 +400,18 @@ impl Manager {
         }
 
         let job = &mut self.jobs[index];
-        let part_exists = job.part().is_file();
-        if !job.start_over && part_exists && facts.differs_from(&job.facts) {
+        // aria2 needs its control file to know which pieces it has. Without it,
+        // it would take the part as complete from the start up to its length.
+        let continuable = !job.start_over
+            && job.facts.can_resume
+            && job.part().is_file()
+            && job.control_file().is_file();
+        // A server that stopped taking ranges may be a sign-in page answering
+        // for it. Keep the part until the user asks again.
+        if continuable && (!facts.can_resume || facts.differs_from(&job.facts)) {
             job.start_over = true;
             return Err(GrabError::FileChanged);
         }
-
-        // aria2 needs its control file to know which pieces it has. Without it,
-        // it would take the part as complete from the start up to its length.
-        let continuable =
-            !job.start_over && facts.can_resume && part_exists && job.control_file().is_file();
         let paused = job.engine_id.is_some() && matches!(job.received, 1..) && continuable;
         job.facts = facts;
 
@@ -403,6 +421,7 @@ impl Manager {
             }
             discard(job).await?;
             job.start_over = false;
+            job.downloaded = false;
             job.received = 0;
             job.pieces = job.facts.total.map(|_| pieces::all(false));
         }
@@ -600,9 +619,14 @@ impl Manager {
         if let (Some(engine), Some(engine_id)) = (&self.engine, self.jobs[index].engine_id.take()) {
             engine.forget(&engine_id).await;
         }
-        let job = &self.jobs[index];
-        let published = publish(job);
+        self.name_file(index);
+    }
+
+    /// Gives a downloaded file its name.
+    fn name_file(&mut self, index: usize) {
         let job = &mut self.jobs[index];
+        let published = publish(job);
+        job.downloaded = published == Err(GrabError::CannotWrite);
         match published {
             Ok((name, length)) => {
                 job.name = name;
@@ -647,6 +671,7 @@ impl Manager {
                 });
                 // Queued, so that it is not polled while we wait.
                 self.jobs[index].state = DownloadState::Queued;
+                self.send_list();
                 return;
             }
             23 | 29 => GrabError::Server,

@@ -64,6 +64,8 @@ struct Served {
     disposition: Option<&'static str>,
     etag: &'static str,
     cut: Cut,
+    /// Answers every request with a sign-in page, as public Wi-Fi does.
+    login: bool,
     /// Pause after each 32 KiB, to leave time to act on a running download.
     slow: Duration,
 }
@@ -86,6 +88,7 @@ impl Server {
             disposition: None,
             etag: "\"one\"",
             cut: Cut::None,
+            login: false,
             slow: Duration::ZERO,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -140,6 +143,11 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     let mut now = served.lock().unwrap().clone();
     if now.cut != Cut::Reset {
         let _ = stream.read_exact(&mut byte);
+    }
+    if now.login {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>please log in</html>");
+        return;
     }
     if now.status != 200 {
         let head = format!(
@@ -747,4 +755,208 @@ fn updates_have_the_shape_in_the_contract() {
         serde_json::to_value(Update::CloseBlocked { downloads: vec![] }).unwrap()["type"],
         "closeBlocked"
     );
+}
+
+fn part_of(folder: &Folder) -> Vec<u8> {
+    let name = folder
+        .names()
+        .into_iter()
+        .find(|name| name.ends_with(".part"))
+        .unwrap();
+    fs::read(folder.path.join(name)).unwrap()
+}
+
+/// Collects every update from here on.
+async fn updates(core: &Core) -> mpsc::Receiver<Update> {
+    let (send, receive) = mpsc::channel();
+    core.watch(Box::new(move |update| {
+        let _ = send.send(update);
+    }))
+    .await
+    .unwrap();
+    receive
+}
+
+fn listed(receive: &mpsc::Receiver<Update>, wanted: impl Fn(&DownloadState) -> bool) -> bool {
+    receive.try_iter().any(|update| match update {
+        Update::List { downloads } => downloads.iter().any(|d| wanted(&d.state)),
+        _ => false,
+    })
+}
+
+#[test]
+fn a_sign_in_page_never_replaces_a_partial_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(4 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let core = core(&folder);
+        start(&core, server.link("a.zip")).await;
+        let id = part_way(&core).await.id;
+        core.pause(id.clone()).await.unwrap();
+        let before = part_of(&folder);
+
+        server.set(|s| {
+            s.login = true;
+            s.slow = Duration::ZERO;
+        });
+        core.resume(id.clone()).await.unwrap();
+        let ended = wait(&core, "ended", |d| {
+            matches!(
+                d.state,
+                DownloadState::Failed { .. } | DownloadState::Finished { .. }
+            )
+        })
+        .await;
+        assert_eq!(
+            ended.state,
+            DownloadState::Failed {
+                error: GrabError::FileChanged
+            }
+        );
+        assert!(part_of(&folder) == before, "the partial file was touched");
+
+        // Signed in again: the next Retry starts from zero.
+        server.set(|s| s.login = false);
+        core.resume(id).await.unwrap();
+        finished(&core).await;
+        assert!(fs::read(folder.path.join("a.zip")).unwrap() == *server.body());
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn with_nothing_to_continue_a_changed_file_needs_one_retry() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        server.set(|s| {
+            s.ranges = false;
+            s.cut = Cut::Short;
+        });
+        let core = core(&folder);
+        start(&core, server.link("a.iso")).await;
+        let (download, _) = failed(&core).await;
+
+        server.set(|s| {
+            s.cut = Cut::None;
+            s.etag = "\"two\"";
+            s.body = Arc::new(vec![7; 2 * MIB]);
+        });
+        core.resume(download.id).await.unwrap();
+        let ended = wait(&core, "ended", |d| {
+            matches!(
+                d.state,
+                DownloadState::Failed { .. } | DownloadState::Finished { .. }
+            )
+        })
+        .await;
+        assert!(
+            matches!(ended.state, DownloadState::Finished { .. }),
+            "{:?}",
+            ended.state
+        );
+        assert!(fs::read(folder.path.join("a.iso")).unwrap() == *server.body());
+        core.shutdown().await;
+    });
+}
+
+/// Denies, or allows again, making new files in a folder.
+fn deny_new_files(folder: &Folder, deny: bool) {
+    let user = std::env::var("USERNAME").unwrap();
+    let (action, who) = match deny {
+        true => ("/deny", format!("{user}:(WD)")),
+        false => ("/remove:d", user),
+    };
+    let done = std::process::Command::new("icacls")
+        .arg(&folder.path)
+        .args([action, &who])
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+#[test]
+fn retry_after_a_blocked_folder_keeps_the_downloaded_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let core = core(&folder);
+        start(&core, server.link("a.bin")).await;
+        let id = part_way(&core).await.id;
+
+        deny_new_files(&folder, true);
+        let (_, error) = failed(&core).await;
+        deny_new_files(&folder, false);
+        assert_eq!(error, GrabError::CannotWrite);
+        assert!(part_of(&folder) == *server.body(), "not all downloaded");
+
+        server.asked.lock().unwrap().clear();
+        core.resume(id).await.unwrap();
+        finished(&core).await;
+        assert!(fs::read(folder.path.join("a.bin")).unwrap() == *server.body());
+        assert!(server.asked.lock().unwrap().is_empty(), "downloaded again");
+        assert_eq!(folder.names(), ["a.bin"]);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn the_screens_hear_that_a_refusal_is_being_checked() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        let check = core.check_link(server.link("a")).await.unwrap();
+        server.set(|s| s.status = 403);
+        let receive = updates(&core).await;
+        core.add(check.check_id).await.unwrap();
+
+        let start = Instant::now();
+        let mut queued = false;
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "never failed");
+            let Ok(Update::List { downloads }) = receive.recv_timeout(Duration::from_secs(1))
+            else {
+                continue;
+            };
+            match downloads.first().map(|d| &d.state) {
+                Some(DownloadState::Queued) => queued = true,
+                Some(DownloadState::Failed { .. }) => break,
+                _ => {}
+            }
+        }
+        assert!(queued, "the row still looked as if it was running");
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_failed_start_still_reports_what_aria2_took_with_it() {
+    block_on(async {
+        let (server, folder, programs) = (Server::new(4 * MIB), Folder::new(), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let program = programs.path.join("aria2c.exe");
+        fs::copy(aria2(), &program).unwrap();
+        let core = Core::new(program.clone(), folder.path.clone()).unwrap();
+        start(&core, server.link("a.bin")).await;
+        part_way(&core).await;
+        let check = core.check_link(server.link("b.bin")).await.unwrap();
+
+        let id = process_id(&core).await;
+        let receive = updates(&core).await;
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &id.to_string()])
+            .output()
+            .unwrap();
+        while is_running(id) || fs::remove_file(&program).is_err() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(core.add(check.check_id).await, Err(GrabError::Engine));
+        let engine = DownloadState::Failed {
+            error: GrabError::Engine,
+        };
+        assert!(
+            listed(&receive, |state| *state == engine),
+            "no list was sent"
+        );
+        core.shutdown().await;
+    });
 }
