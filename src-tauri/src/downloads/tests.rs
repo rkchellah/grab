@@ -138,9 +138,11 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
         return;
     }
     if now.status != 200 {
+        let kind = now.kind.map(|kind| format!("Content-Type: {kind}\r\n"));
         let head = format!(
-            "HTTP/1.1 {} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            now.status
+            "HTTP/1.1 {} No\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+            now.status,
+            kind.unwrap_or_default()
         );
         let _ = stream.write_all(head.as_bytes());
         return;
@@ -2035,4 +2037,39 @@ fn only_grabs_own_folder_names_are_read_from_the_database() {
         let loaded = Store::open(&folder.database()).unwrap().load();
         assert_eq!(loaded.is_ok(), fine, "{temporary}");
     }
+}
+
+#[test]
+fn a_page_that_refuses_grab_is_still_offered_to_the_helper() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let videos = Arc::new(FakeVideos::default());
+        let core = with_videos(&folder, videos.clone());
+        let check = async |status, kind, path: &str| {
+            server.set(|s| (s.status, s.kind) = (status, kind));
+            core.check_link(server.link(path)).await
+        };
+        let html = Some("text/html; charset=utf-8");
+
+        for (status, first_error) in [(403, GrabError::AccessDenied), (503, GrabError::Server)] {
+            let found = check(status, html, &format!("video/{status}")).await;
+            assert!(found.unwrap().video.is_some(), "{status}");
+            // No video there either: the website's own answer is the truer one.
+            let none = check(status, html, "page").await;
+            assert_eq!(none.unwrap_err(), first_error);
+        }
+        let asked = videos.lookups.load(Ordering::SeqCst);
+        // Not there at all, or not a page: the helper is not asked.
+        for (status, kind, error) in [
+            (404, html, GrabError::NotFound),
+            (410, html, GrabError::NotFound),
+            (403, None, GrabError::AccessDenied),
+            (500, Some("application/zip"), GrabError::Server),
+        ] {
+            let found = check(status, kind, "video/gone").await;
+            assert_eq!(found.unwrap_err(), error, "{status}");
+        }
+        assert_eq!(videos.lookups.load(Ordering::SeqCst), asked);
+        core.shutdown().await;
+    });
 }

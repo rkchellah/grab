@@ -54,28 +54,40 @@ pub fn parse(link: &str) -> Result<Url, GrabError> {
 /// What a new link leads to.
 pub enum Target {
     File(Box<Facts>),
-    /// A web page, which may have a video.
-    Page,
+    /// A web page, which may have a video. `refused` is what Grab's own request
+    /// was told, if it was an error.
+    Page {
+        refused: Option<GrabError>,
+    },
 }
 
 /// The check for a link being added. A web page is not a file: saving it would
 /// look like success to someone who wanted what it shows (BUG-0006).
+///
+/// A page that answers Grab with an error is still offered to the video helper,
+/// which the site may let in when it refuses Grab (BUG-0010). Not one that is
+/// not there at all.
 pub async fn check_new(client: &Client, link: &str) -> Result<Target, GrabError> {
-    Ok(match ask(client, link).await? {
-        (_, true) => Target::Page,
-        (facts, false) => Target::File(Box::new(facts)),
-    })
+    match ask(client, link).await? {
+        (Ok(facts), false) => Ok(Target::File(Box::new(facts))),
+        (Ok(_), true) => Ok(Target::Page { refused: None }),
+        (Err(error), true) if error != GrabError::NotFound => Ok(Target::Page {
+            refused: Some(error),
+        }),
+        (Err(error), _) => Err(error),
+    }
 }
 
 /// The check for a download already on the list. A page here may be a sign-in
 /// page standing in for the file, which is left to the manager (BUG-0001).
 pub async fn check(client: &Client, link: &str) -> Result<Facts, GrabError> {
-    Ok(ask(client, link).await?.0)
+    ask(client, link).await?.0
 }
 
 /// What the server says, and whether it answered with a web page. Requests the
 /// first byte only, which also shows whether ranges work.
-async fn ask(client: &Client, link: &str) -> Result<(Facts, bool), GrabError> {
+/// The outer error is for no answer at all; the inner one for an error status.
+async fn ask(client: &Client, link: &str) -> Result<(Result<Facts, GrabError>, bool), GrabError> {
     let url = parse(link)?;
     let host = url.host_str().unwrap_or_default().to_string();
 
@@ -93,14 +105,16 @@ async fn ask(client: &Client, link: &str) -> Result<(Facts, bool), GrabError> {
         })?;
 
     let headers = reply.headers();
-    let (total, can_resume) = match reply.status() {
-        StatusCode::PARTIAL_CONTENT => (range_total(headers), true),
-        StatusCode::OK => (reply.content_length(), false),
+    let answered = match reply.status() {
+        StatusCode::PARTIAL_CONTENT => Ok((range_total(headers), true)),
+        StatusCode::OK => Ok((reply.content_length(), false)),
         // An empty file has no first byte to give.
-        StatusCode::RANGE_NOT_SATISFIABLE if range_total(headers) == Some(0) => (Some(0), false),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(GrabError::AccessDenied),
-        StatusCode::NOT_FOUND | StatusCode::GONE => return Err(GrabError::NotFound),
-        _ => return Err(GrabError::Server),
+        StatusCode::RANGE_NOT_SATISFIABLE if range_total(headers) == Some(0) => {
+            Ok((Some(0), false))
+        }
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(GrabError::AccessDenied),
+        StatusCode::NOT_FOUND | StatusCode::GONE => Err(GrabError::NotFound),
+        _ => Err(GrabError::Server),
     };
 
     let disposition = headers
@@ -108,16 +122,17 @@ async fn ask(client: &Client, link: &str) -> Result<(Facts, bool), GrabError> {
         .map(|value| String::from_utf8_lossy(value.as_bytes()));
 
     // The 416 of an empty file describes its error text, not the file.
-    let web_page = reply.status().is_success() && is_web_page(headers, disposition.as_deref());
+    let describes = reply.status().is_success() || answered.is_err();
+    let web_page = describes && is_web_page(headers, disposition.as_deref());
 
-    let facts = Facts {
+    let facts = answered.map(|(total, can_resume)| Facts {
         name: name::from_reply(disposition.as_deref(), reply.url().path()),
         host,
         total,
         can_resume,
         etag: text(headers, header::ETAG),
         modified: text(headers, header::LAST_MODIFIED),
-    };
+    });
     Ok((facts, web_page))
 }
 

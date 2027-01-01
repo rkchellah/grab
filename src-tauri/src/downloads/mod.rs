@@ -135,7 +135,15 @@ impl Core {
             Some(found) => found,
             None => match link::check_new(&self.client, link).await? {
                 Target::File(facts) => return Ok((*facts, None)),
-                Target::Page => self.video.clone().look_up(link.to_string()).await?,
+                Target::Page { refused } => {
+                    match self.video.clone().look_up(link.to_string()).await {
+                        // The site's own refusal says more than "no video".
+                        Err(GrabError::NoVideo) => {
+                            return Err(refused.unwrap_or(GrabError::NoVideo));
+                        }
+                        found => found?,
+                    }
+                }
             },
         };
         let best = found.choices.first().ok_or(GrabError::NoVideo)?;
