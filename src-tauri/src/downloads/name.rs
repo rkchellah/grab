@@ -5,6 +5,8 @@ use percent_encoding::percent_decode_str;
 const FALLBACK: &str = "download";
 /// Windows allows 255 UTF-16 units; this leaves room for a number.
 const LONGEST: usize = 200;
+/// A title can run to hundreds of characters (a Facebook one had 645).
+const TITLE: usize = 100;
 
 /// The name a server asks for, or the last part of the link, made safe.
 pub fn from_reply(disposition: Option<&str>, link_path: &str) -> String {
@@ -59,6 +61,19 @@ fn parameters(header: &str) -> Vec<(String, String)> {
         .filter_map(|part| part.split_once('='))
         .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
         .collect()
+}
+
+/// A file name from a video's title, which can hold anything.
+pub fn from_title(title: &str, ending: &str) -> String {
+    // A slash in a title is not a folder, so keep what is on both sides.
+    let short: String = title
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
+        .take(TITLE)
+        .collect();
+    let short = short.trim().trim_end_matches('.');
+    let short = if short.is_empty() { "video" } else { short };
+    clean(&format!("{short}.{ending}"))
 }
 
 /// A single file name that Windows accepts and that cannot leave its folder.

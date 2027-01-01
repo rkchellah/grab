@@ -9,8 +9,15 @@ use serde::{Deserialize, Serialize};
 )]
 pub enum GrabError {
     InvalidLink,
-    /// A web page, not a file. Only `check_link` says so.
-    WebPage,
+    /// A video that is private or removed.
+    VideoGone,
+    SignInNeeded,
+    /// The site takes Grab for a robot.
+    RobotCheck,
+    LiveVideo,
+    NoVideo,
+    /// A video helper is missing, stopped or too old.
+    VideoHelper,
     NotFound,
     AccessDenied,
     Network,

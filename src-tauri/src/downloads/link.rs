@@ -43,7 +43,7 @@ pub fn client() -> Result<Client, GrabError> {
         .map_err(|_| GrabError::Unknown)
 }
 
-fn parse(link: &str) -> Result<Url, GrabError> {
+pub fn parse(link: &str) -> Result<Url, GrabError> {
     let url = Url::parse(link.trim()).map_err(|_| GrabError::InvalidLink)?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(GrabError::InvalidLink);
@@ -52,13 +52,20 @@ fn parse(link: &str) -> Result<Url, GrabError> {
 }
 
 /// Requests the first byte only, which also shows whether ranges work.
-/// The check for a link being added. A web page is refused: saving it would
-/// look like success to someone who wanted what the page shows.
-pub async fn check_new(client: &Client, link: &str) -> Result<Facts, GrabError> {
-    match ask(client, link).await? {
-        (_, true) => Err(GrabError::WebPage),
-        (facts, false) => Ok(facts),
-    }
+/// What a new link leads to.
+pub enum Target {
+    File(Box<Facts>),
+    /// A web page, which may have a video.
+    Page,
+}
+
+/// The check for a link being added. A web page is not a file: saving it would
+/// look like success to someone who wanted what it shows (BUG-0006).
+pub async fn check_new(client: &Client, link: &str) -> Result<Target, GrabError> {
+    Ok(match ask(client, link).await? {
+        (_, true) => Target::Page,
+        (facts, false) => Target::File(Box::new(facts)),
+    })
 }
 
 /// The check for a download already on the list. A page here may be a sign-in
