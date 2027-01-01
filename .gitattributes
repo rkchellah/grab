@@ -1,0 +1,2 @@
+# Biome and rustfmt expect LF, and Git on Windows may check files out as CRLF.
+* text=auto eol=lf

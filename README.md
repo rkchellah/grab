@@ -2,15 +2,25 @@
 
 A fast download manager for Windows, with a Chrome extension.
 
-Status: planning. There is no code to run yet.
+Status: an empty window. Downloading is not built yet.
 
 ## What you will need
 
 - Windows 10 or 11
-- Node.js and npm
-- Rust (stable). The exact Windows toolchain is still being tested
+- Node.js 26 and npm
+- Rust, stable, GNU version: `rustup default stable-x86_64-pc-windows-gnu`
+- MinGW: `winget install BrechtSanders.WinLibs.POSIX.MSVCRT`
 
-Setup and run commands are added with the first code.
+Open a new terminal after installing them. Visual Studio is not needed.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm ci` | Installs the packages |
+| `npm run tauri dev` | Opens the app and reloads it as you edit |
+| `npm run tauri build` | Builds `src-tauri/target/release/grab.exe` |
+| `npm run verify` | Runs every check: types, lint, format and tests |
 
 ## Read more
 

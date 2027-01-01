@@ -1,0 +1,222 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!**/*.md"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineEnding": "lf"
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noConsole": "error",
+        "noExplicitAny": "error"
+      },
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": [
+                  "**/app/**",
+                  "**/downloads/**",
+                  "**/media/**",
+                  "**/browser/**",
+                  "**/settings/**",
+                  "**/shared/**"
+                ],
+                "message": "Import a vertical through its index.ts, not a file inside it."
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/downloads/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/media",
+                      "**/browser",
+                      "**/settings"
+                    ],
+                    "message": "downloads may import only from: shared."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/media/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": ["**/app", "**/browser", "**/settings"],
+                    "message": "media may import only from: shared, downloads."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/browser/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": ["**/app", "**/media", "**/settings"],
+                    "message": "browser may import only from: shared, downloads."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/settings/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/downloads",
+                      "**/media",
+                      "**/browser"
+                    ],
+                    "message": "settings may import only from: shared."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/shared/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/downloads",
+                      "**/media",
+                      "**/browser",
+                      "**/settings"
+                    ],
+                    "message": "shared may not import from any vertical."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

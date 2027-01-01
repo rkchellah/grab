@@ -7,3 +7,6 @@ docs/
 node_modules/
 dist/
 target/
+
+# Written by tauri-build on every build
+src-tauri/gen/
