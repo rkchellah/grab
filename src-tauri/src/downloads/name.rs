@@ -1,0 +1,204 @@
+//! File names. Everything a server says about a name is untrusted.
+
+use percent_encoding::percent_decode_str;
+
+const FALLBACK: &str = "download";
+/// Windows allows 255 UTF-16 units; this leaves room for a number.
+const LONGEST: usize = 200;
+
+/// The name a server asks for, or the last part of the link, made safe.
+pub fn from_reply(disposition: Option<&str>, link_path: &str) -> String {
+    let asked = disposition.and_then(from_disposition);
+    let last = link_path.rsplit('/').find(|part| !part.is_empty());
+    let from_link = || last.map(|part| percent_decode_str(part).decode_utf8_lossy().into_owned());
+    clean(&asked.or_else(from_link).unwrap_or_default())
+}
+
+/// Reads `filename*` or `filename` from a Content-Disposition header (RFC 6266).
+fn from_disposition(header: &str) -> Option<String> {
+    let mut plain = None;
+    for (key, value) in parameters(header) {
+        if key.eq_ignore_ascii_case("filename*") {
+            // charset'language'percent-encoded
+            let mut fields = value.splitn(3, '\'');
+            let charset = fields.next()?;
+            if let Some(encoded) = fields.nth(1)
+                && charset.eq_ignore_ascii_case("utf-8")
+                && let Ok(name) = percent_decode_str(encoded).decode_utf8()
+            {
+                return Some(name.into_owned());
+            }
+        } else if key.eq_ignore_ascii_case("filename") {
+            plain = Some(value);
+        }
+    }
+    plain
+}
+
+/// Splits `a; b=c; d="e;f"` into its named values, keeping quoted text whole.
+fn parameters(header: &str) -> Vec<(String, String)> {
+    let mut parts = vec![String::new()];
+    let (mut quoted, mut escaped) = (false, false);
+    for c in header.chars() {
+        let Some(part) = parts.last_mut() else { break };
+        if escaped {
+            part.push(c);
+            escaped = false;
+        } else if quoted && c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if c == ';' && !quoted {
+            parts.push(String::new());
+        } else {
+            part.push(c);
+        }
+    }
+    parts
+        .iter()
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
+        .collect()
+}
+
+/// A single file name that Windows accepts and that cannot leave its folder.
+pub fn clean(raw: &str) -> String {
+    let last = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    let kept: String = last
+        .chars()
+        // These reorder text on screen, so "gpj.exe" can pose as "exe.jpg".
+        .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = kept.trim_start().trim_end_matches([' ', '.']);
+    if trimmed.is_empty() {
+        return FALLBACK.to_string();
+    }
+    let short = shorten(trimmed);
+    if is_device(&short) {
+        format!("_{short}")
+    } else {
+        short
+    }
+}
+
+/// Names Windows keeps for devices, with or without an extension.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end().to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let number = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    number.is_some_and(|n| {
+        let mut chars = n.chars();
+        matches!(chars.next(), Some('0'..='9' | '¹' | '²' | '³')) && chars.next().is_none()
+    })
+}
+
+/// `("report", ".pdf")`. A leading dot is part of the name, not an extension.
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn shorten(name: &str) -> String {
+    if units(name) <= LONGEST {
+        return name.to_string();
+    }
+    let (stem, extension) = split(name);
+    let extension = if units(extension) > 20 { "" } else { extension };
+    let room = LONGEST - units(extension);
+    let mut short = String::new();
+    for c in stem.chars() {
+        if units(&short) + c.len_utf16() > room {
+            break;
+        }
+        short.push(c);
+    }
+    format!("{}{extension}", short.trim_end_matches([' ', '.']))
+}
+
+/// `name`, then `report.1.pdf`, `report.2.pdf` and so on, as aria2 does.
+pub fn candidates(name: &str) -> impl Iterator<Item = String> {
+    let (stem, extension) = split(name);
+    let (stem, extension) = (stem.to_string(), extension.to_string());
+    std::iter::once(name.to_string())
+        .chain((1..10_000).map(move |n| format!("{stem}.{n}{extension}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LONGEST, candidates, clean, from_reply, units};
+
+    #[test]
+    fn hostile_names_stay_one_harmless_file_name() {
+        for (raw, safe) in [
+            ("../../Windows/evil.dll", "evil.dll"),
+            ("..\\..\\evil.exe", "evil.exe"),
+            ("C:\\Windows\\notepad.exe", "notepad.exe"),
+            ("..", "download"),
+            ("", "download"),
+            ("a:b.txt", "a_b.txt"),
+            ("what?<>|*\".zip", "what______.zip"),
+            ("line\r\nbreak\0.txt", "line__break_.txt"),
+            ("trailing. . ", "trailing"),
+            ("CON", "_CON"),
+            ("nul.tar.gz", "_nul.tar.gz"),
+            ("com1 .txt", "_com1 .txt"),
+            ("LPT²", "_LPT²"),
+            ("comet.txt", "comet.txt"),
+            ("photo\u{202e}gpj.exe", "photogpj.exe"),
+            (".gitignore", ".gitignore"),
+        ] {
+            assert_eq!(clean(raw), safe, "for {raw:?}");
+        }
+    }
+
+    #[test]
+    fn long_names_are_cut_and_keep_their_extension() {
+        let long = clean(&format!("{}.iso", "é".repeat(400)));
+        assert_eq!(units(&long), LONGEST);
+        assert!(long.ends_with(".iso"));
+    }
+
+    #[test]
+    fn the_server_name_wins_over_the_link() {
+        let name = |header| from_reply(Some(header), "/files/link%20name.zip");
+        assert_eq!(name("attachment; filename=\"a;b.pdf\""), "a;b.pdf");
+        assert_eq!(name("attachment; filename=plain.txt"), "plain.txt");
+        assert_eq!(
+            name("attachment; filename=\"x.txt\"; filename*=UTF-8''%E2%82%AC.txt"),
+            "€.txt"
+        );
+        assert_eq!(
+            name("attachment; filename*=UTF-8''..%2F..%2Fup.txt"),
+            "up.txt"
+        );
+        assert_eq!(name("inline"), "link name.zip");
+        assert_eq!(from_reply(None, "/a/b%2F..%2Fc.bin"), "c.bin");
+        assert_eq!(from_reply(None, "/"), "download");
+    }
+
+    #[test]
+    fn numbers_go_before_the_extension() {
+        let first: Vec<_> = candidates("report.pdf").take(3).collect();
+        assert_eq!(first, ["report.pdf", "report.1.pdf", "report.2.pdf"]);
+        assert_eq!(candidates(".env").nth(1).as_deref(), Some(".env.1"));
+    }
+}

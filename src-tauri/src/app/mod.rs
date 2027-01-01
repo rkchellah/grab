@@ -1,8 +1,52 @@
 //! Window, navigation and start-up.
 
+use tauri::{Manager, RunEvent, WindowEvent};
+
+use crate::downloads::{Core, commands};
+
 /// Opens the main window and returns when the app closes.
 pub fn run() -> tauri::Result<()> {
-    tauri::Builder::default().run(context())
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let program = std::env::current_exe()?.with_file_name("aria2c.exe");
+            let folder = app.path().download_dir()?;
+            let core = Core::new(program, folder).map_err(|_| "could not start the downloads")?;
+            app.manage(core);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::watch_downloads,
+            commands::get_save_folder,
+            commands::choose_save_folder,
+            commands::check_link,
+            commands::add_download,
+            commands::pause_download,
+            commands::resume_download,
+            commands::remove_download,
+            commands::show_in_folder,
+            commands::close_app,
+        ])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // The answer takes a moment, so hold the window until then.
+                api.prevent_close();
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if !app.state::<Core>().close_blocked().await {
+                        app.exit(0);
+                    }
+                });
+            }
+        })
+        .build(context())?
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let core = app.state::<Core>();
+                tauri::async_runtime::block_on(core.shutdown());
+            }
+        });
+    Ok(())
 }
 
 fn context() -> tauri::Context {

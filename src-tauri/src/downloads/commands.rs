@@ -1,0 +1,84 @@
+//! The commands in the contract. Each one only passes the request on.
+
+use tauri::ipc::Channel;
+use tauri::{AppHandle, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+use super::model::{LinkCheck, Update};
+use super::{Core, GrabError};
+
+#[tauri::command]
+pub async fn watch_downloads(
+    core: State<'_, Core>,
+    on_update: Channel<Update>,
+) -> Result<(), GrabError> {
+    core.watch(Box::new(move |update| {
+        // A screen that has gone away is replaced by its next watch.
+        let _ = on_update.send(update);
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn get_save_folder(core: State<'_, Core>) -> Result<String, GrabError> {
+    Ok(core.save_folder().await?.display().to_string())
+}
+
+/// `None` if the user cancels.
+#[tauri::command]
+pub async fn choose_save_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+    core: State<'_, Core>,
+) -> Result<Option<String>, GrabError> {
+    let current = core.save_folder().await?;
+    // Blocking is allowed here: async commands do not run on the main thread.
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_directory(current)
+        .blocking_pick_folder();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let folder = picked.into_path().map_err(|_| GrabError::CannotWrite)?;
+    core.set_save_folder(folder.clone()).await?;
+    Ok(Some(folder.display().to_string()))
+}
+
+#[tauri::command]
+pub async fn check_link(core: State<'_, Core>, link: String) -> Result<LinkCheck, GrabError> {
+    core.check_link(link).await
+}
+
+#[tauri::command]
+pub async fn add_download(core: State<'_, Core>, check_id: String) -> Result<(), GrabError> {
+    core.add(check_id).await
+}
+
+#[tauri::command]
+pub async fn pause_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    core.pause(id).await
+}
+
+#[tauri::command]
+pub async fn resume_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    core.resume(id).await
+}
+
+#[tauri::command]
+pub async fn remove_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    core.remove(id).await
+}
+
+#[tauri::command]
+pub async fn show_in_folder(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    let file = core.file_to_show(id).await?;
+    tauri_plugin_opener::reveal_item_in_dir(file).map_err(|_| GrabError::Unknown)
+}
+
+#[tauri::command]
+pub fn close_app(app: AppHandle) {
+    app.exit(0);
+}
