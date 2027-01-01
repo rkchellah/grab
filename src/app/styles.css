@@ -1,1 +1,77 @@
 @import "tailwindcss";
+
+/* Colours from the approved mockup. Light and dark follow Windows. */
+:root {
+  color-scheme: light;
+  --bg: #f1f4f4;
+  --panel: #ffffff;
+  --line: #d5dddd;
+  --ink: #152223;
+  --soft: #546567;
+  --accent: #0a686e;
+  --accent-hover: #07545a;
+  --on-accent: #ffffff;
+  --piece: #dce4e4;
+  --paused: #6b7d7f;
+  --bad: #ab2a1f;
+  --bad-bg: #fbeeec;
+  --hover: #e8eeee;
+  --scrim: rgb(21 34 35 / 0.38);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #151c1d;
+    --panel: #1c2526;
+    --line: #334142;
+    --ink: #e6eded;
+    --soft: #a0b0b1;
+    --accent: #5cc3c6;
+    --accent-hover: #7ad3d5;
+    --on-accent: #0a2022;
+    --piece: #334243;
+    --paused: #839496;
+    --bad: #ff9c8f;
+    --bad-bg: #37211f;
+    --hover: #283435;
+    --scrim: rgb(0 0 0 / 0.55);
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-piece: var(--piece);
+  --color-paused: var(--paused);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-hover: var(--hover);
+  --color-scrim: var(--scrim);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+}
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}

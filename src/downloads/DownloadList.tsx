@@ -1,0 +1,58 @@
+import type { Download } from "./contract";
+import { DownloadRow, type RowActions } from "./DownloadRow";
+import { quietButton } from "./styles";
+
+type Status = Download["state"]["status"];
+
+export function DownloadList({
+  downloads,
+  actions,
+  onClearQueue,
+  onClearFinished,
+}: {
+  downloads: Download[];
+  actions: RowActions;
+  onClearQueue(): void;
+  onClearFinished(): void;
+}) {
+  const group = (
+    title: string,
+    statuses: Status[],
+    clear?: { label: string; run(): void },
+  ) => {
+    const rows = downloads.filter((d) => statuses.includes(d.state.status));
+    if (rows.length === 0) return null;
+    return (
+      <section className="group/group">
+        <div className="flex min-h-[42px] items-center justify-between pt-3.5 pr-3 pb-1 pl-5">
+          <h2 className="font-semibold text-[13px] text-soft">{title}</h2>
+          {clear && (
+            <button type="button" className={quietButton} onClick={clear.run}>
+              {clear.label}
+            </button>
+          )}
+        </div>
+        <ul>
+          {rows.map((download) => (
+            <DownloadRow
+              key={download.id}
+              download={download}
+              actions={actions}
+            />
+          ))}
+        </ul>
+      </section>
+    );
+  };
+
+  return (
+    <>
+      {group("Unfinished", ["running", "paused", "failed"])}
+      {group("Queued", ["queued"], { label: "Clear queue", run: onClearQueue })}
+      {group("Finished", ["finished"], {
+        label: "Clear list",
+        run: onClearFinished,
+      })}
+    </>
+  );
+}

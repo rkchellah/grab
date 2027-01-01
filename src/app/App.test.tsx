@@ -1,7 +1,11 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { App } from ".";
 
-test("the window shows the app name", () => {
-  expect(renderToStaticMarkup(<App />)).toMatch(/<h1[^>]*>Grab<\/h1>/);
+afterEach(cleanup);
+
+test("the window shows the downloads", () => {
+  render(<App />);
+  expect(screen.getByRole("button", { name: "Add download" })).toBeDefined();
 });

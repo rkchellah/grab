@@ -1,0 +1,64 @@
+import { expect, test } from "vitest";
+import type { Download, GrabError } from "./contract";
+import { formatSize, formatSpeed, formatTimeLeft } from "./format";
+import { commandErrorText, failureText, linkErrorText } from "./wording";
+
+const errors: Record<GrabError["kind"], GrabError> = {
+  invalidLink: { kind: "invalidLink" },
+  notFound: { kind: "notFound" },
+  accessDenied: { kind: "accessDenied" },
+  network: { kind: "network" },
+  server: { kind: "server" },
+  diskFull: { kind: "diskFull", drive: "C:", neededBytes: null },
+  cannotWrite: { kind: "cannotWrite" },
+  fileChanged: { kind: "fileChanged" },
+  fileMissing: { kind: "fileMissing" },
+  engine: { kind: "engine" },
+  outOfDate: { kind: "outOfDate" },
+  unknown: { kind: "unknown" },
+};
+
+const download = (canResume: boolean): Download => ({
+  id: "1",
+  name: "a.zip",
+  host: "example.org",
+  totalBytes: 10,
+  receivedBytes: 5,
+  canResume,
+  pieces: null,
+  state: { status: "queued" },
+});
+
+test.each(Object.values(errors))("$kind has wording everywhere", (error) => {
+  for (const sentence of [
+    linkErrorText(error),
+    failureText(download(true), error),
+    failureText(download(false), error),
+    commandErrorText("pause a.zip", error, "a.zip"),
+  ]) {
+    expect(sentence).toMatch(/\.$/);
+    expect(sentence).not.toMatch(/undefined|null|NaN/);
+  }
+});
+
+test.each(Object.values(errors))(
+  "$kind: a download that cannot resume is never told its part is kept",
+  (error) => {
+    const sentence = failureText(download(false), error);
+    expect(sentence).not.toContain("kept");
+    expect(sentence).toContain("starts again from zero");
+  },
+);
+
+test("a changed file is not said to be kept", () => {
+  expect(failureText(download(true), errors.fileChanged)).not.toContain("kept");
+});
+
+test("sizes, speeds and times", () => {
+  expect(formatSize(0)).toBe("0 MB");
+  expect(formatSize(2048)).toBe("2 KB");
+  expect(formatSize(1.5 * 1024 ** 3)).toBe("1.5 GB");
+  expect(formatSpeed(512 * 1024)).toBe("512 KB/s");
+  expect(formatTimeLeft(3599)).toBe("1 h 0 min left");
+  expect(formatTimeLeft(5400)).toBe("1 h 30 min left");
+});

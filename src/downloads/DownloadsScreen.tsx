@@ -1,0 +1,91 @@
+import { useState } from "react";
+import { AddDialog } from "./AddDialog";
+import { BottomStrip } from "./BottomStrip";
+import { CloseWarning } from "./CloseWarning";
+import type { Backend, Download } from "./contract";
+import { DownloadList } from "./DownloadList";
+import { createBackend } from "./fake";
+import { Empty, LoadError, Loading } from "./Placeholder";
+import { RemoveDialog } from "./RemoveDialog";
+import { Summary } from "./Summary";
+import { useDownloads } from "./useDownloads";
+
+type Open = { kind: "add" } | { kind: "remove"; id: string } | null;
+
+export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
+  const [backend] = useState(() => given ?? createBackend());
+  const view = useDownloads(backend);
+  const [open, setOpen] = useState<Open>(null);
+
+  const add = () => setOpen({ kind: "add" });
+  const close = () => setOpen(null);
+
+  // A download that finished while being asked about is no longer removable.
+  const doomed =
+    open?.kind === "remove"
+      ? view.downloads.find(
+          (d) => d.id === open.id && d.state.status !== "finished",
+        )
+      : undefined;
+
+  function cancel(download: Download) {
+    if (download.receivedBytes > 0)
+      setOpen({ kind: "remove", id: download.id });
+    else void view.remove(download);
+  }
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-bg">
+      {view.screen === "list" && view.downloads.length > 0 && (
+        <Summary downloads={view.downloads} onAdd={add} />
+      )}
+      <main className="min-h-0 flex-1 overflow-y-auto border-line border-t bg-panel">
+        {view.screen === "loading" && <Loading />}
+        {view.screen === "error" && <LoadError onRetry={view.reload} />}
+        {view.screen === "list" &&
+          (view.downloads.length === 0 ? (
+            <Empty onAdd={add} />
+          ) : (
+            <DownloadList
+              downloads={view.downloads}
+              actions={{
+                pause: view.pause,
+                resume: view.resume,
+                show: view.show,
+                cancel,
+              }}
+              onClearQueue={view.clearQueue}
+              onClearFinished={view.clearFinished}
+            />
+          ))}
+      </main>
+      <BottomStrip
+        notice={view.notice}
+        undo={view.undo}
+        onDismiss={view.dismiss}
+        onUndo={view.undoClear}
+      />
+      {open?.kind === "add" && (
+        <AddDialog backend={backend} onDismiss={close} />
+      )}
+      {doomed && (
+        <RemoveDialog
+          download={doomed}
+          onKeep={close}
+          onConfirm={() => {
+            close();
+            void view.remove(doomed);
+          }}
+        />
+      )}
+      {view.blocked.length > 0 && (
+        <CloseWarning
+          downloads={view.blocked}
+          problem={view.closeProblem}
+          onKeepOpen={view.keepOpen}
+          onClose={view.closeApp}
+        />
+      )}
+    </div>
+  );
+}
