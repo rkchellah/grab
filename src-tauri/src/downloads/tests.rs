@@ -301,6 +301,11 @@ fn a_finished_file_is_identical_and_came_over_several_connections() {
         let done = finished(&core).await;
         assert_eq!(folder.names(), ["big file.bin"]);
         assert!(fs::read(folder.path.join("big file.bin")).unwrap() == *server.body());
+        let mark = folder.path.join("big file.bin:Zone.Identifier");
+        assert_eq!(
+            fs::read_to_string(mark).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
         assert_eq!(done.received_bytes, 8 * MIB as u64);
         assert_eq!(done.pieces, Some(vec![true; 60]));
         let starts = server

@@ -6,8 +6,15 @@ use std::path::Path;
 
 use super::name;
 
+/// Windows' mark of a file from the internet: zone 3 of the URL security zones.
+/// Stream name and format:
+/// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/6e3f7352-d11c-4d76-8c39-2516a9df36e8
+/// The link is left out, because links can hold passwords.
+const FROM_THE_INTERNET: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
 /// Moves `temporary` to the first free name in `folder` starting from `wanted`,
-/// and returns the name used.
+/// and returns the name used. The file is marked first, so that it never
+/// appears under its name without the mark.
 pub fn publish(temporary: &Path, folder: &Path, wanted: &str, base: &str) -> io::Result<String> {
     publish_with(temporary, folder, wanted, base, |from, to| {
         fs::hard_link(from, to)
@@ -21,6 +28,11 @@ fn publish_with(
     base: &str,
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<String> {
+    // A drive without streams, such as FAT, cannot hold the mark. Whatever the
+    // reason, the file is worth more than the mark. No path in the log.
+    if let Err(error) = mark(temporary) {
+        eprintln!("could not mark a download as from the internet: {error}");
+    }
     // `fs::rename` replaces an existing file, so it cannot be used alone.
     for candidate in std::iter::once(wanted.to_string()).chain(name::candidates(base)) {
         let target = folder.join(&candidate);
@@ -51,10 +63,18 @@ fn publish_with(
     Err(io::Error::from(ErrorKind::AlreadyExists))
 }
 
+/// A hard link or a rename takes this stream along with the file.
+fn mark(file: &Path) -> io::Result<()> {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    fs::write(stream, FROM_THE_INTERNET)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::Path;
 
     use super::{publish, publish_with};
@@ -62,6 +82,49 @@ mod tests {
 
     fn no_hard_links(_: &Path, _: &Path) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    fn mark_of(file: &Path) -> io::Result<String> {
+        fs::read_to_string(format!("{}:Zone.Identifier", file.display()))
+    }
+
+    #[test]
+    fn both_ways_of_naming_keep_the_internet_mark() {
+        for links in [true, false] {
+            let folder = Folder::new();
+            let part = folder.path.join(".part");
+            fs::write(&part, "new").unwrap();
+
+            let used = if links {
+                publish(&part, &folder.path, "a.exe", "a.exe")
+            } else {
+                publish_with(&part, &folder.path, "a.exe", "a.exe", no_hard_links)
+            };
+
+            let file = folder.path.join(used.unwrap());
+            assert_eq!(mark_of(&file).unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\n");
+            assert_eq!(fs::read_to_string(file).unwrap(), "new");
+        }
+    }
+
+    #[test]
+    fn a_mark_that_cannot_be_written_does_not_lose_the_file() {
+        let folder = Folder::new();
+        let part = folder.path.join(".part");
+        fs::write(&part, "new").unwrap();
+        // Held open with no sharing, so that writing the mark fails.
+        let held = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(format!("{}:Zone.Identifier", part.display()))
+            .unwrap();
+
+        let used = publish(&part, &folder.path, "a.exe", "a.exe").unwrap();
+
+        drop(held);
+        assert_eq!(fs::read_to_string(folder.path.join(used)).unwrap(), "new");
     }
 
     #[test]
