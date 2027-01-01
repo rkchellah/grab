@@ -26,6 +26,8 @@ export function useDownloads(backend: Backend) {
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [blocked, setBlocked] = useState<BlockedDownload[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  // Shown inside the close warning, which covers the bottom strip.
+  const [closeProblem, setCloseProblem] = useState<string | null>(null);
   // A new object for each Clear, even when the count is the same.
   const [undo, setUndo] = useState<{ removed: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -52,6 +54,7 @@ export function useDownloads(backend: Backend) {
         } else if (update.type === "progress") {
           setDownloads((before) => applyProgress(before, update.items));
         } else {
+          setCloseProblem(null);
           setBlocked(update.downloads);
         }
       })
@@ -94,10 +97,14 @@ export function useDownloads(backend: Backend) {
         downloads.find((d) => d.id === b.id)?.receivedBytes ?? b.receivedBytes,
     })),
     notice,
+    closeProblem,
     undo,
     reload: () => setAttempt((n) => n + 1),
     dismiss: () => setNotice(null),
-    keepOpen: () => setBlocked([]),
+    keepOpen: () => {
+      setCloseProblem(null);
+      setBlocked([]);
+    },
     pause: ({ id, name }: Download) =>
       run(`pause ${name}`, () => backend.pauseDownload(id), name),
     resume: ({ id, name }: Download) =>
@@ -107,7 +114,14 @@ export function useDownloads(backend: Backend) {
     show: ({ id, name }: Download) =>
       run(`show ${name}`, () => backend.showInFolder(id), name),
     clearFinished: () => run("clear the list", () => backend.clearFinished()),
-    closeApp: () => run("close Grab", () => backend.closeApp()),
+    closeApp: async () => {
+      setCloseProblem(null);
+      try {
+        await backend.closeApp();
+      } catch (reason) {
+        setCloseProblem(commandErrorText("close Grab", toGrabError(reason)));
+      }
+    },
     clearQueue: () =>
       run("clear the queue", async () => {
         const result = await backend.clearQueue();

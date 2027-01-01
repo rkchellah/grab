@@ -45,8 +45,9 @@ function Progress({ download }: { download: Download }) {
       </div>
     );
   }
+  // Rounded down, so 100% means every byte is here.
   const percent =
-    totalBytes > 0 ? Math.round((receivedBytes / totalBytes) * 100) : 0;
+    totalBytes > 0 ? Math.floor((receivedBytes * 100) / totalBytes) : 0;
   return (
     <div>
       <div

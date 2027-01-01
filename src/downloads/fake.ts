@@ -88,7 +88,7 @@ function make(source: File, state: Download["state"], done?: number): Download {
     host: source.host,
     totalBytes: source.size,
     receivedBytes:
-      source.size === null ? 84.2 * MB : Math.round(source.size * share),
+      source.size === null ? 84.2 * MB : Math.ceil(source.size * share),
     canResume: source.canResume,
     pieces: source.size === null ? null : pieces(share, source.connections),
     state,

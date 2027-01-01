@@ -49,7 +49,7 @@ export function linkErrorText(error: GrabError): string {
     case "accessDenied":
       return "The website refused access. This file may need you to sign in on the website first.";
     case "network":
-      return "No internet connection. Check your network, then try again.";
+      return "Grab could not reach this website. Check the link and your internet connection, then try again.";
     case "server":
       return "The website had a problem. Wait a while, then try again.";
     case "diskFull":

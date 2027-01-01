@@ -48,6 +48,8 @@ export function AddDialog({
   const [folder, setFolder] = useState("");
   const [folderProblem, setFolderProblem] = useState("");
   const [adding, setAdding] = useState(false);
+  // The link in the box now. Anything that waited must use this one.
+  const current = useRef("");
   // Only the newest check may answer.
   const latest = useRef(0);
   const pasted = useRef(false);
@@ -84,7 +86,7 @@ export function AddDialog({
     } catch (reason) {
       const error = toGrabError(reason);
       // The check has expired, so make a new one.
-      if (error.kind === "outOfDate") void check(link);
+      if (error.kind === "outOfDate") void check(current.current);
       else setResult({ phase: "bad", message: linkErrorText(error) });
       setAdding(false);
     }
@@ -97,7 +99,7 @@ export function AddDialog({
       setFolder(chosen);
       setFolderProblem("");
       // The name it will be saved as may differ there.
-      void check(link);
+      void check(current.current);
     } catch (reason) {
       setFolderProblem(linkErrorText(toGrabError(reason)));
     }
@@ -151,6 +153,7 @@ export function AddDialog({
           onChange={(event) => {
             const { value } = event.target;
             latest.current++;
+            current.current = value;
             setLink(value);
             setResult({ phase: "idle" });
             if (pasted.current) void check(value);

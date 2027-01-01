@@ -81,6 +81,7 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
       {view.blocked.length > 0 && (
         <CloseWarning
           downloads={view.blocked}
+          problem={view.closeProblem}
           onKeepOpen={view.keepOpen}
           onClose={view.closeApp}
         />

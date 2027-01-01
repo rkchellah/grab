@@ -130,6 +130,60 @@ describe("add dialog", () => {
   });
 });
 
+describe("the link in the box", () => {
+  const check = (link: string) => ({
+    checkId: link,
+    name: link.split("/").pop() ?? "",
+    takenName: null,
+    host: "example.org",
+    totalBytes: 1024,
+    canResume: true,
+  });
+
+  test("is the one checked when the folder picker closes", async () => {
+    let pick: (folder: string) => void = () => {};
+    const added: string[] = [];
+    const { user } = show("empty", {
+      checkLink: async (link) => check(link),
+      chooseSaveFolder: () => new Promise((resolve) => (pick = resolve)),
+      addDownload: async (id) => {
+        added.push(id);
+      },
+    });
+    await user.click(button("Add download"));
+    await user.paste("https://example.org/old.zip");
+    await user.click(button("Change folder"));
+    await user.clear(link());
+    await user.paste("https://example.org/new.zip");
+    await act(async () => pick("D:\\Downloads"));
+    await user.click(button("Download"));
+    expect(added).toEqual(["https://example.org/new.zip"]);
+  });
+
+  test("is the one checked when an expired download is refused", async () => {
+    let refuse: () => void = () => {};
+    const checked: string[] = [];
+    const { user } = show("empty", {
+      checkLink: async (link) => {
+        checked.push(link);
+        return check(link);
+      },
+      addDownload: () =>
+        new Promise((_, reject) => {
+          refuse = () => reject({ kind: "outOfDate" });
+        }),
+    });
+    await user.click(button("Add download"));
+    await user.paste("https://example.org/old.zip");
+    await user.click(button("Download"));
+    await user.clear(link());
+    await user.paste("https://example.org/new.zip");
+    await act(async () => refuse());
+    expect(checked.at(-1)).toBe("https://example.org/new.zip");
+    expect(text()).not.toContain("old.zip");
+  });
+});
+
 describe("updates", () => {
   test("progress moves the running rows only", () => {
     const view = show("together");
@@ -200,6 +254,45 @@ describe("updates", () => {
 });
 
 describe("rules", () => {
+  test("a failed Close anyway says so inside the warning", async () => {
+    const { user } = show("quit", {
+      closeApp: () => Promise.reject({ kind: "unknown" }),
+    });
+    await user.click(button("Close anyway"));
+    const warning = screen.getByRole("alertdialog");
+    expect(warning.textContent).toContain("Could not close Grab.");
+    await user.click(button("Keep Grab open"));
+    expect(text()).not.toContain("Could not close Grab.");
+  });
+
+  test("a running download never shows 100%", () => {
+    const view = show("together");
+    const [photos] = view.list();
+    view.send({
+      type: "progress",
+      items: [
+        {
+          id: photos?.id ?? "",
+          receivedBytes: 996,
+          totalBytes: 1000,
+          bytesPerSecond: 1,
+          pieces: null,
+        },
+      ],
+    });
+    expect(text()).toContain("99%");
+    expect(text()).not.toContain("100%");
+  });
+
+  test("the mockup's percentages are shown as drawn", () => {
+    show("running");
+    expect(
+      screen
+        .getAllByRole("progressbar")
+        .map((bar) => bar.getAttribute("aria-valuenow")),
+    ).toEqual(["37", "71", "22"]);
+  });
+
   test("Retry starts from zero when the server cannot resume", async () => {
     const { user } = show("failed");
     await user.click(button("Retry: field-recordings.iso"));

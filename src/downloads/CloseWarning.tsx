@@ -5,10 +5,12 @@ import { dangerButton, plainButton } from "./styles";
 
 export function CloseWarning({
   downloads,
+  problem,
   onKeepOpen,
   onClose,
 }: {
   downloads: BlockedDownload[];
+  problem: string | null;
   onKeepOpen(): void;
   onClose(): void;
 }) {
@@ -47,6 +49,11 @@ export function CloseWarning({
           </li>
         ))}
       </ul>
+      {problem !== null && (
+        <p role="alert" className="text-bad">
+          {problem}
+        </p>
+      )}
     </Dialog>
   );
 }
