@@ -20,6 +20,8 @@ tauri-build = { version = "2.8.1", features = [] }
 tauri = { version = "2.13.1", features = [] }
 
 [lints.rust]
+# `-D warnings` does not cover what the linker prints.
+linker_messages = "deny"
 unsafe_code = "deny"
 
 [lints.clippy]
