@@ -7,6 +7,7 @@ import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 export function Dialog({
   title,
   alert = false,
+  tight = false,
   onDismiss,
   onSubmit,
   children,
@@ -14,6 +15,8 @@ export function Dialog({
 }: {
   title: string;
   alert?: boolean;
+  // Less space between the parts, for a dialog with much in it.
+  tight?: boolean;
   onDismiss(): void;
   onSubmit?(): void;
   children: ReactNode;
@@ -46,22 +49,26 @@ export function Dialog({
       onClose={(event) => {
         if (!event.currentTarget.open) onDismiss();
       }}
-      className="m-auto w-[calc(100%-40px)] max-w-[520px] rounded-lg border border-line bg-panel text-ink shadow-xl backdrop:bg-scrim"
+      // The buttons stay in view; only the part above them scrolls.
+      className="m-auto max-h-[calc(100%-40px)] w-[calc(100%-40px)] max-w-[520px] flex-col overflow-hidden open:flex rounded-lg border border-line bg-panel text-ink shadow-xl backdrop:bg-scrim"
     >
       <form
         noValidate
+        className="flex min-h-0 flex-col"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit?.();
         }}
       >
-        <div className="grid gap-4 px-[22px] py-5">
+        <div
+          className={`grid min-h-0 overflow-y-auto px-[22px] ${tight ? "gap-3 py-4" : "gap-4 py-5"}`}
+        >
           <h2 id={titleId} className="font-display font-semibold text-lg">
             {title}
           </h2>
           {children}
         </div>
-        <div className="flex justify-end gap-2 border-line border-t bg-bg px-[22px] py-3.5">
+        <div className="flex shrink-0 justify-end gap-2 border-line border-t bg-bg px-[22px] py-3.5">
           {footer}
         </div>
       </form>
