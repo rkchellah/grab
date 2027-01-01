@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Download } from "./contract";
+import type { Download, Update } from "./contract";
 import { button, rows, show } from "./testing";
 
 const row = (name: string) =>
@@ -86,5 +86,28 @@ describe("the keyboard when a row goes or changes group", () => {
     const box = screen.getByLabelText("Link") as HTMLInputElement;
     expect(box.value).toBe("http://example.org/a");
     expect(document.activeElement).toBe(box);
+  });
+});
+
+describe("Try again", () => {
+  it("takes nothing more from the watch that failed", async () => {
+    const listeners: ((update: Update) => void)[] = [];
+    const { user } = show("empty", {
+      watchDownloads: (onUpdate) => {
+        listeners.push(onUpdate);
+        if (listeners.length === 1) return Promise.reject({ kind: "unknown" });
+        onUpdate({ type: "list", downloads: [] });
+        return Promise.resolve();
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(listeners).toHaveLength(2);
+    act(() =>
+      listeners[0]?.({
+        type: "closeBlocked",
+        downloads: [{ id: "a", name: "old.bin", receivedBytes: 1 }],
+      }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
