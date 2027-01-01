@@ -1,0 +1,35 @@
+[package]
+name = "grab"
+version = "0.1.0"
+description = "A fast download manager for Windows"
+edition = "2024"
+publish = false
+
+[lib]
+# Cargo needs this name to differ from the program's on Windows:
+# https://github.com/rust-lang/cargo/issues/8519
+name = "grab_lib"
+# Tauri's template also builds a DLL, for phones. Grab is Windows only, and the
+# DLL fails to link with GNU Rust in debug ("export ordinal too large").
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+
+[lints.rust]
+# `-D warnings` does not cover what the linker prints.
+linker_messages = "deny"
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true

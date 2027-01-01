@@ -1,0 +1,35 @@
+{
+  "name": "grab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri",
+    "check:types": "tsc",
+    "check:lint": "biome ci --error-on-warnings .",
+    "check:test": "vitest run",
+    "check:build": "npm run build",
+    "check:rust-format": "cargo fmt --manifest-path src-tauri/Cargo.toml --check",
+    "check:rust-lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
+    "check:rust-test": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
+    "verify": "npm run check:types && npm run check:lint && npm run check:test && npm run check:build && npm run check:rust-format && npm run check:rust-lint && npm run check:rust-test"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

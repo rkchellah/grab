@@ -1,0 +1,304 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!**/*.md"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineEnding": "lf"
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noConsole": "error",
+        "noExplicitAny": "error"
+      },
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": [
+                  "**/app/**",
+                  "**/downloads/**",
+                  "**/media/**",
+                  "**/browser/**",
+                  "**/settings/**",
+                  "**/shared/**",
+                  "!@tauri-apps/**"
+                ],
+                "message": "Import a vertical through its index.ts, not a file inside it."
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/app/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/downloads/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/media",
+                      "**/browser",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "downloads may import only from: shared."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/media/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/browser",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "media may import only from: shared, downloads."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/browser/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/media",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "browser may import only from: shared, downloads."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/settings/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/downloads",
+                      "**/media",
+                      "**/browser",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "settings may import only from: shared."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/shared/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/app/**",
+                      "**/downloads/**",
+                      "**/media/**",
+                      "**/browser/**",
+                      "**/settings/**",
+                      "**/shared/**",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "Import a vertical through its index.ts, not a file inside it."
+                  },
+                  {
+                    "group": [
+                      "**/app",
+                      "**/downloads",
+                      "**/media",
+                      "**/browser",
+                      "**/settings",
+                      "!@tauri-apps/**",
+                      "!./**"
+                    ],
+                    "message": "shared may not import from any vertical."
+                  },
+                  {
+                    "group": ["./../**", "./**/..", "./**/../**"],
+                    "message": "Start with ../ to leave a folder, so the import rules can check it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
