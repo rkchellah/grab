@@ -3,6 +3,7 @@
 
 export type GrabError =
   | { kind: "invalidLink" }
+  | { kind: "webPage" }
   | { kind: "notFound" }
   | { kind: "accessDenied" }
   | { kind: "network" }

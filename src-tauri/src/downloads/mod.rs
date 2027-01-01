@@ -80,7 +80,7 @@ impl Core {
     }
 
     async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
-        let facts = link::check(&self.client, &link).await?;
+        let facts = link::check_new(&self.client, &link).await?;
         let link = link.trim().to_string();
         self.ask(|reply| Message::Checked(link, Box::new(facts), reply))
             .await

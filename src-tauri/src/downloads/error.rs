@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 )]
 pub enum GrabError {
     InvalidLink,
+    /// A web page, not a file. Only `check_link` says so.
+    WebPage,
     NotFound,
     AccessDenied,
     Network,

@@ -52,7 +52,23 @@ fn parse(link: &str) -> Result<Url, GrabError> {
 }
 
 /// Requests the first byte only, which also shows whether ranges work.
+/// The check for a link being added. A web page is refused: saving it would
+/// look like success to someone who wanted what the page shows.
+pub async fn check_new(client: &Client, link: &str) -> Result<Facts, GrabError> {
+    match ask(client, link).await? {
+        (_, true) => Err(GrabError::WebPage),
+        (facts, false) => Ok(facts),
+    }
+}
+
+/// The check for a download already on the list. A page here may be a sign-in
+/// page standing in for the file, which is left to the manager (BUG-0001).
 pub async fn check(client: &Client, link: &str) -> Result<Facts, GrabError> {
+    Ok(ask(client, link).await?.0)
+}
+
+/// What the server says, and whether it answered with a web page.
+async fn ask(client: &Client, link: &str) -> Result<(Facts, bool), GrabError> {
     let url = parse(link)?;
     let host = url.host_str().unwrap_or_default().to_string();
 
@@ -84,14 +100,36 @@ pub async fn check(client: &Client, link: &str) -> Result<Facts, GrabError> {
         .get(header::CONTENT_DISPOSITION)
         .map(|value| String::from_utf8_lossy(value.as_bytes()));
 
-    Ok(Facts {
+    // The 416 of an empty file describes its error text, not the file.
+    let web_page = reply.status().is_success() && is_web_page(headers, disposition.as_deref());
+
+    let facts = Facts {
         name: name::from_reply(disposition.as_deref(), reply.url().path()),
         host,
         total,
         can_resume,
         etag: text(headers, header::ETAG),
         modified: text(headers, header::LAST_MODIFIED),
-    })
+    };
+    Ok((facts, web_page))
+}
+
+/// A page to be shown, not one the server sends to be saved.
+fn is_web_page(headers: &header::HeaderMap, disposition: Option<&str>) -> bool {
+    // The part before any parameters, such as a charset or a file name.
+    let first = |value: &str| {
+        value
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let kind = text(headers, header::CONTENT_TYPE).map(|value| first(&value));
+    let page = kind.is_some_and(|kind| {
+        kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
+    });
+    page && !disposition.is_some_and(|value| first(value).eq_ignore_ascii_case("attachment"))
 }
 
 fn text(headers: &HeaderMap, key: HeaderName) -> Option<String> {

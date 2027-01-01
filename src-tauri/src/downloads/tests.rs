@@ -74,6 +74,8 @@ struct Served {
     cut: Cut,
     /// Answers every request with a sign-in page, as public Wi-Fi does.
     login: bool,
+    /// The `Content-Type`, when there is one.
+    kind: Option<&'static str>,
     /// Wait before answering, to act while a link is being checked.
     late: Duration,
     /// Pause after each 32 KiB, to leave time to act on a running download.
@@ -100,6 +102,7 @@ impl Server {
             cut: Cut::None,
             login: false,
             late: Duration::ZERO,
+            kind: None,
             slow: Duration::ZERO,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -156,9 +159,15 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
         let _ = stream.read_exact(&mut byte);
     }
     thread::sleep(now.late);
+    if request.starts_with("get /moved ") {
+        let _ = stream.write_all(
+            b"HTTP/1.1 302 Found\r\nLocation: /here\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
     if now.login {
         let _ = stream
-            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>please log in</html>");
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>please log in</html>");
         return;
     }
     if now.status != 200 {
@@ -198,6 +207,9 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
         Cut::Reset => {}
         Cut::Chunked => head.push_str("Transfer-Encoding: chunked\r\n"),
         _ => head.push_str(&format!("Content-Length: {}\r\n", last - first)),
+    }
+    if let Some(kind) = now.kind {
+        head.push_str(&format!("Content-Type: {kind}\r\n"));
     }
     if let Some(disposition) = now.disposition {
         head.push_str(&format!("Content-Disposition: {disposition}\r\n"));
@@ -1607,6 +1619,45 @@ fn undo_never_leaves_more_than_three_running() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         all_finished(&core, &server, &folder, 4).await;
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_web_page_is_not_taken_for_a_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        for (kind, ranges) in [
+            ("text/html", true),
+            ("text/html", false),
+            ("Text/HTML; Charset=UTF-8", false),
+            ("application/xhtml+xml ;charset=utf-8", true),
+        ] {
+            server.set(|s| {
+                s.kind = Some(kind);
+                s.ranges = ranges;
+            });
+            for path in ["watch", "moved"] {
+                let found = core.check_link(server.link(path)).await;
+                assert_eq!(found.unwrap_err(), GrabError::WebPage, "{kind} {path}");
+            }
+        }
+        // `inline` is how a browser shows a page, even if the name says otherwise.
+        server.set(|s| s.disposition = Some("inline; filename=\"attachment.html\""));
+        let found = core.check_link(server.link("a")).await;
+        assert_eq!(found.unwrap_err(), GrabError::WebPage);
+
+        // A page sent to be saved is a file.
+        for sent in ["attachment", "Attachment; filename=\"a.html\""] {
+            server.set(|s| s.disposition = Some(sent));
+            core.check_link(server.link("a")).await.unwrap();
+        }
+        server.set(|s| s.disposition = None);
+        for kind in [Some("application/zip"), Some("text/plain"), None] {
+            server.set(|s| s.kind = kind);
+            core.check_link(server.link("a")).await.unwrap();
+        }
         core.shutdown().await;
     });
 }
