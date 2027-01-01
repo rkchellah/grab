@@ -22,6 +22,13 @@ describe("keyboard", () => {
     expect(focused()).toBe("Cancel: survey-photos-2026.zip");
   });
 
+  test("closing a dialog gives the focus back", async () => {
+    const { user } = show("together");
+    await user.click(button("Cancel: survey-photos-2026.zip"));
+    await user.click(button("Keep it"));
+    expect(focused()).toBe("Cancel: survey-photos-2026.zip");
+  });
+
   test("focus stays on the button when Pause becomes Resume", async () => {
     const { user } = show("together");
     button("Pause: survey-photos-2026.zip").focus();
