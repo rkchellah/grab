@@ -13,9 +13,9 @@ export function Summary({
   let speed = 0;
   let running = 0;
   for (const { state } of downloads) {
-    if (state.status !== "running") continue;
+    if (state.status !== "running" && state.status !== "joining") continue;
     running++;
-    speed += state.bytesPerSecond;
+    if (state.status === "running") speed += state.bytesPerSecond;
   }
   const counts = (["paused", "failed", "queued"] as const).flatMap((status) => {
     const n = downloads.filter((d) => d.state.status === status).length;

@@ -40,3 +40,14 @@ export function formatFinished(finishedAt: number, now = new Date()): string {
   });
   return `${day}, ${time}`;
 }
+
+/** How long a video is: 3:10 or 1:02:03. */
+export function formatLength(seconds: number): string {
+  const whole = Math.round(seconds);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  return hours
+    ? `${hours}:${two(minutes)}:${two(whole % 60)}`
+    : `${minutes}:${two(whole % 60)}`;
+}

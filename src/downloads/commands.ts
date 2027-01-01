@@ -20,7 +20,8 @@ export function createTauriBackend(): Backend {
     getSaveFolder: () => invoke("get_save_folder"),
     chooseSaveFolder: () => invoke("choose_save_folder"),
     checkLink: (link) => invoke("check_link", { link }),
-    addDownload: (checkId) => invoke("add_download", { checkId }),
+    addDownload: (checkId, choice) =>
+      invoke("add_download", { checkId, choice }),
     pauseDownload: (id) => invoke("pause_download", { id }),
     resumeDownload: (id) => invoke("resume_download", { id }),
     removeDownload: (id) => invoke("remove_download", { id }),

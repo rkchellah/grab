@@ -47,7 +47,10 @@ export function useDownloads(backend: Backend) {
           setBlocked((before) =>
             before.filter((b) =>
               update.downloads.some(
-                (d) => d.id === b.id && d.state.status === "running",
+                (d) =>
+                  d.id === b.id &&
+                  (d.state.status === "running" ||
+                    d.state.status === "joining"),
               ),
             ),
           );

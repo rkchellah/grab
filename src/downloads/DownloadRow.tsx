@@ -5,7 +5,7 @@ import {
   formatSpeed,
   formatTimeLeft,
 } from "./format";
-import { Pieces } from "./Pieces";
+import { Pieces, Sweep } from "./Pieces";
 import { linkButton, quietButton } from "./styles";
 import { failureText } from "./wording";
 
@@ -18,8 +18,16 @@ export type RowActions = {
 
 const NO_PARTS = new Array<boolean>(60).fill(false);
 
-function secondLine({ state, host, canResume }: Download): string {
-  if (state.status !== "paused" || state.reason !== "appClosed") return host;
+function quality({ host, video }: Download): string {
+  if (!video) return host;
+  if (video.choice === "sound") return `${host}, sound only`;
+  return video.height === null ? host : `${host}, ${video.height}p`;
+}
+
+function secondLine(download: Download): string {
+  const { state, canResume } = download;
+  if (state.status !== "paused" || state.reason !== "appClosed")
+    return quality(download);
   return canResume
     ? "Grab was closed before this finished"
     : "Grab was closed. Starts again from zero";
@@ -35,6 +43,14 @@ function Progress({ download }: { download: Download }) {
     return (
       <div className={plain}>
         {size === null ? "Size unknown" : formatSize(size)}
+      </div>
+    );
+  }
+  if (state.status === "joining") {
+    return (
+      <div role="progressbar" aria-label={name}>
+        <Sweep />
+        <div className={`mt-1.5 ${plain}`}>Joining picture and sound...</div>
       </div>
     );
   }
@@ -80,6 +96,7 @@ function Rate({ download }: { download: Download }) {
   if (state.status === "paused") return "Paused";
   if (state.status === "failed") return "Failed";
   if (state.status === "queued") return "Queued";
+  if (state.status === "joining") return "Almost done";
 
   const speed = state.bytesPerSecond;
   return (

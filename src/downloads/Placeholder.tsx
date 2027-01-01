@@ -36,7 +36,7 @@ export function Empty({ onAdd }: { onAdd(): void }) {
       </div>
       <h2 className={title}>No downloads yet</h2>
       <p className={text}>
-        Copy the link to a file, such as a ZIP, PDF or installer, and add it
+        Copy the link to a video, or to a file such as a ZIP or PDF, and add it
         here.
       </p>
       <button type="button" className={mainButton} onClick={onAdd}>

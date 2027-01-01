@@ -12,8 +12,28 @@ export type GrabError =
   | { kind: "fileChanged" }
   | { kind: "fileMissing" }
   | { kind: "engine" }
+  | { kind: "videoGone" }
+  | { kind: "signInNeeded" }
+  | { kind: "robotCheck" }
+  | { kind: "liveVideo" }
+  | { kind: "noVideo" }
+  | { kind: "videoHelper" }
   | { kind: "outOfDate" }
   | { kind: "unknown" };
+
+export type Choice = "best" | "small" | "sound";
+
+export type VideoCheck = {
+  title: string;
+  seconds: number | null;
+  inPlaylist: boolean;
+  // 1 to 3, best first. height is null for sound.
+  choices: {
+    choice: Choice;
+    height: number | null;
+    totalBytes: number | null;
+  }[];
+};
 
 export type Download = {
   id: string;
@@ -23,9 +43,12 @@ export type Download = {
   receivedBytes: number;
   canResume: boolean;
   pieces: boolean[] | null;
+  video: { choice: Choice; height: number | null } | null;
   state:
     | { status: "queued" }
     | { status: "running"; bytesPerSecond: number }
+    // Both parts of a video have arrived.
+    | { status: "joining" }
     | { status: "paused"; reason: "user" | "appClosed" }
     | { status: "failed"; error: GrabError }
     | { status: "finished"; finishedAt: number };
@@ -38,6 +61,7 @@ export type LinkCheck = {
   host: string;
   totalBytes: number | null;
   canResume: boolean;
+  video: VideoCheck | null;
 };
 
 export type BlockedDownload = {
@@ -66,7 +90,8 @@ export type Backend = {
   getSaveFolder(): Promise<string>;
   chooseSaveFolder(): Promise<string | null>;
   checkLink(link: string): Promise<LinkCheck>;
-  addDownload(checkId: string): Promise<void>;
+  // choice is null for a file.
+  addDownload(checkId: string, choice: Choice | null): Promise<void>;
   pauseDownload(id: string): Promise<void>;
   resumeDownload(id: string): Promise<void>;
   removeDownload(id: string): Promise<void>;
