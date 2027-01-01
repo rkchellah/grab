@@ -79,6 +79,17 @@ impl Job {
         self.folder.join(format!("{}.aria2", self.temporary))
     }
 
+    /// Where aria2 writes the control file before it replaces the old one. An
+    /// interrupted save leaves it behind.
+    fn half_saved_control_file(&self) -> PathBuf {
+        self.folder.join(format!("{}.aria2__temp", self.temporary))
+    }
+
+    fn remove_control_files(&self) {
+        let _ = fs::remove_file(self.control_file());
+        let _ = fs::remove_file(self.half_saved_control_file());
+    }
+
     fn is_unfinished(&self) -> bool {
         !matches!(self.state, DownloadState::Finished { .. })
     }
@@ -528,8 +539,9 @@ impl Manager {
             }
         }
         for job in &mut self.jobs {
-            // A part that cannot be resumed is no use to anyone later.
-            if job.is_unfinished() && !job.facts.can_resume {
+            // A part that cannot be resumed is no use to anyone later, unless
+            // all of the file is in it and only its name is missing.
+            if job.is_unfinished() && !job.facts.can_resume && !job.downloaded {
                 if let (Some(engine), Some(engine_id)) = (&self.engine, job.engine_id.take()) {
                     engine.forget(&engine_id).await;
                 }
@@ -716,13 +728,17 @@ fn publish(job: &Job) -> Result<(String, u64), GrabError> {
     }
     let name = finish::publish(&part, &job.folder, &job.name, &job.facts.name)
         .map_err(|_| GrabError::CannotWrite)?;
-    let _ = fs::remove_file(job.control_file());
+    job.remove_control_files();
     Ok((name, length))
 }
 
 /// Deletes the partial file and its control file. Never the finished file.
 async fn discard(job: &Job) -> Result<(), GrabError> {
-    for path in [job.part(), job.control_file()] {
+    for path in [
+        job.part(),
+        job.control_file(),
+        job.half_saved_control_file(),
+    ] {
         // Windows can hold a file for a moment after its program lets go.
         for attempt in 0.. {
             match fs::remove_file(&path) {

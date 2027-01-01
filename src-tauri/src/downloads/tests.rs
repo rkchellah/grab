@@ -960,3 +960,73 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
         core.shutdown().await;
     });
 }
+
+/// Downloads all of `a.bin` into a folder that then refuses to take its name.
+async fn downloaded_but_unnamed(core: &Core, server: &Server, folder: &Folder) -> String {
+    server.set(|s| s.slow = Duration::from_millis(60));
+    start(core, server.link("a.bin")).await;
+    let id = part_way(core).await.id;
+    deny_new_files(folder, true);
+    let (_, error) = failed(core).await;
+    deny_new_files(folder, false);
+    assert_eq!(error, GrabError::CannotWrite);
+    id
+}
+
+/// Leaves behind what an interrupted save of aria2's control file does.
+fn leave_half_saved_control_file(folder: &Folder) {
+    let part = folder
+        .names()
+        .into_iter()
+        .find(|name| name.ends_with(".part"))
+        .unwrap();
+    fs::write(folder.path.join(format!("{part}.aria2__temp")), "half").unwrap();
+}
+
+#[test]
+fn naming_a_file_removes_a_half_saved_control_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        let core = core(&folder);
+        let id = downloaded_but_unnamed(&core, &server, &folder).await;
+        leave_half_saved_control_file(&folder);
+        core.resume(id).await.unwrap();
+        finished(&core).await;
+        assert_eq!(folder.names(), ["a.bin"]);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn cancel_removes_a_half_saved_control_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(4 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(60));
+        let core = core(&folder);
+        start(&core, server.link("a.bin")).await;
+        let id = part_way(&core).await.id;
+        // aria2 saves nothing while paused, so the file stays as written.
+        core.pause(id.clone()).await.unwrap();
+        leave_half_saved_control_file(&folder);
+        core.remove(id).await.unwrap();
+        assert!(folder.names().is_empty(), "{:?}", folder.names());
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn closing_keeps_a_complete_file_that_has_no_name_yet() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        server.set(|s| s.ranges = false);
+        let core = core(&folder);
+        downloaded_but_unnamed(&core, &server, &folder).await;
+        core.shutdown().await;
+        assert!(
+            folder.names().iter().any(|name| name.ends_with(".part")),
+            "{:?}",
+            folder.names()
+        );
+        assert!(part_of(&folder) == *server.body());
+    });
+}
