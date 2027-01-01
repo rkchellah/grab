@@ -7,6 +7,14 @@ use crate::downloads::{Core, commands};
 /// Opens the main window and returns when the app closes.
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
+        // First, as its page says: https://v2.tauri.app/plugin/single-instance/
+        // Two copies of Grab would write to the same files.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _folder| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
