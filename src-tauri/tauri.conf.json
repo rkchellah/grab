@@ -15,8 +15,8 @@
         "title": "Grab",
         "width": 900,
         "height": 600,
-        "minWidth": 640,
-        "minHeight": 480
+        "minWidth": 480,
+        "minHeight": 360
       }
     ],
     "security": {

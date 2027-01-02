@@ -1,5 +1,5 @@
 import { Pieces } from "./Pieces";
-import { mainButton } from "./styles";
+import { plainButton } from "./styles";
 
 const page =
   "grid h-full place-content-center justify-items-center gap-2 px-5 pt-5 pb-[60px] text-center";
@@ -21,7 +21,7 @@ export function LoadError({ onRetry }: { onRetry(): void }) {
       <p className={text}>
         Try again. If that does not help, close Grab and open it again.
       </p>
-      <button type="button" className={mainButton} onClick={onRetry}>
+      <button type="button" className={plainButton} onClick={onRetry}>
         Try again
       </button>
     </div>
