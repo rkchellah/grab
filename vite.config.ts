@@ -12,5 +12,8 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
   },
-  test: { include: ["src/**/*.test.{ts,tsx}", "biome.test.js"] },
+  test: {
+    include: ["{src,extension}/**/*.test.{ts,tsx}", "biome.test.js"],
+    setupFiles: ["src/test-setup.ts"],
+  },
 });

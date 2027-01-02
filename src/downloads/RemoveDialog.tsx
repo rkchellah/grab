@@ -1,7 +1,6 @@
+import { Dialog, dangerButton, plainButton } from "../shared";
 import type { Download } from "./contract";
-import { Dialog } from "./Dialog";
 import { formatSize } from "./format";
-import { dangerButton, plainButton } from "./styles";
 
 /** Asked only when part of the file would be deleted. */
 export function RemoveDialog({

@@ -1,7 +1,7 @@
 // The box at the top: paste a link and press Enter.
 import { useEffect, useRef } from "react";
+import { barButton, iconButton } from "../shared";
 import { Icon } from "./Icon";
-import { barButton, iconButton } from "./styles";
 
 export type BarLink = { text: string; copied: boolean };
 

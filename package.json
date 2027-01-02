@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build -c extension/vite.config.ts",
     "tauri": "tauri",
     "fetch:programs": "node scripts/fetch-programs.mjs",
     "check:types": "tsc",

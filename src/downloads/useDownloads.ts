@@ -41,6 +41,8 @@ export function useDownloads(backend: Backend) {
   // What is in the box at the top.
   const [link, setLink] = useState<BarLink>(NO_LINK);
   const undoTimer = useRef<number>(undefined);
+  // The last link the Chrome extension sent, and which one it was.
+  const [sent, setSent] = useState<{ link: string; turn: number } | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt watches again
   useEffect(() => {
@@ -67,6 +69,9 @@ export function useDownloads(backend: Backend) {
               ? before
               : { text: update.link, copied: true },
           );
+        } else if (update.type === "fromChrome") {
+          const { link } = update;
+          setSent((before) => ({ link, turn: (before?.turn ?? 0) + 1 }));
         } else {
           setCloseProblem(null);
           setBlocked(update.downloads);
@@ -102,6 +107,7 @@ export function useDownloads(backend: Backend) {
   };
 
   return {
+    sent,
     screen,
     downloads,
     // The amounts follow the list, so they stay current while the warning is open.

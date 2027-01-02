@@ -1,11 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
+import {
+  Dialog,
+  mainButton,
+  plainButton,
+  quietButton,
+  textBox,
+} from "../shared";
 import type { Backend, Choice, LinkCheck } from "./contract";
-import { Dialog } from "./Dialog";
 import { formatLength, formatSize } from "./format";
 import { Icon } from "./Icon";
 import { CannotPause, NameTaken } from "./Notes";
 import { Sweep } from "./Pieces";
-import { mainButton, plainButton, quietButton, textBox } from "./styles";
 import { VideoFound } from "./VideoFound";
 import { linkErrorText, toGrabError } from "./wording";
 
@@ -63,11 +68,14 @@ function heading(check: LinkCheck) {
 export function AddDialog({
   backend,
   link: given,
+  note,
   onDismiss,
 }: {
   backend: Backend;
   // The link from the box at the top, looked up at once.
   link: string;
+  // Where the link came from, if not from the person typing it.
+  note?: string;
   onDismiss(): void;
 }) {
   const [link, setLink] = useState(given);
@@ -198,6 +206,7 @@ export function AddDialog({
         </>
       }
     >
+      {note && <p className="text-[13px] text-soft">{note}</p>}
       {!found && (
         <div className="grid gap-2">
           <input
