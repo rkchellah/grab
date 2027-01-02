@@ -1,6 +1,6 @@
 // The words at the bottom of the window that connect Chrome, and their dialogs.
 import { useCallback, useEffect, useState } from "react";
-import { Dialog, plainButton } from "../shared";
+import { Dialog, mainButton, plainButton } from "../shared";
 import {
   type ChromeBackend,
   type ChromeStatus,
@@ -84,7 +84,7 @@ export function ChromeLink({ backend: given }: { backend?: ChromeBackend }) {
     <>
       <button
         type="button"
-        className={`whitespace-nowrap rounded px-2 hover:bg-hover hover:text-ink`}
+        className={`whitespace-nowrap rounded px-2 hover:bg-hover ${status === "off" ? "text-accent" : "hover:text-ink"}`}
         onClick={() =>
           show(
             status === "off"
@@ -109,7 +109,7 @@ export function ChromeLink({ backend: given }: { backend?: ChromeBackend }) {
               <button
                 type="button"
                 data-initial-focus
-                className={plainButton}
+                className={mainButton}
                 disabled={busy}
                 onClick={() =>
                   void change(() => backend.connectChrome(), "steps")

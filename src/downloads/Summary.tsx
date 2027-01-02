@@ -40,18 +40,12 @@ export function Summary({
   return (
     <div
       // With nothing to show, it appears only where the window is narrow.
-      className={`flex shrink-0 items-center justify-between gap-4 border-line border-t bg-bg py-[5px] pr-6 pl-5 text-[13px] text-soft tabular-nums ${line || corner ? "" : "min-[801px]:hidden"}`}
+      className={`flex shrink-0 items-center justify-between gap-4 border-line border-t bg-bg px-5 py-[5px] text-[13px] text-soft tabular-nums ${line || corner ? "" : "min-[801px]:hidden"}`}
     >
-      <span className="min-w-0 truncate" title={line}>
-        {line}
-      </span>
-      <span className="flex shrink-0 items-center gap-4">
+      <span className="min-w-0 truncate">{line}</span>
+      <span className="flex min-w-0 items-center gap-4">
         {name && (
-          // In the smallest windows there is no room for all three.
-          <span
-            title={folder}
-            className={`truncate min-[801px]:hidden ${corner && line ? "max-[560px]:hidden" : ""}`}
-          >
+          <span title={folder} className="truncate min-[801px]:hidden">
             Saving to {name}
           </span>
         )}
