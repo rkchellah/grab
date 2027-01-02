@@ -71,8 +71,12 @@ pub async fn choose_save_folder(
 }
 
 #[tauri::command]
-pub async fn check_link(core: State<'_, Core>, link: String) -> Result<LinkCheck, GrabError> {
-    core.check_link(link).await
+pub async fn check_link(
+    core: State<'_, Core>,
+    link: String,
+    from_chrome: Option<bool>,
+) -> Result<LinkCheck, GrabError> {
+    core.check_link(link, from_chrome.unwrap_or(false)).await
 }
 
 #[tauri::command]

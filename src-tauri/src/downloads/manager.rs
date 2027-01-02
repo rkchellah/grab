@@ -19,7 +19,7 @@ use super::model::{
 };
 use super::store::{Record, Store};
 use super::{
-    Choice, Found, GrabError, Request, Shared, VideoHelper, control, finish, name, pieces,
+    Choice, Found, GrabError, Request, Shared, SignIn, VideoHelper, control, finish, name, pieces,
 };
 use crate::shared::random_hex;
 
@@ -41,7 +41,13 @@ pub enum Message {
     Watch(Sink, Reply<()>),
     Folder(Reply<PathBuf>),
     SetFolder(PathBuf, Reply<()>),
-    Checked(String, Box<Facts>, Option<Found>, Reply<LinkCheck>),
+    Checked(
+        String,
+        Box<Facts>,
+        Option<Found>,
+        Option<SignIn>,
+        Reply<LinkCheck>,
+    ),
     Add(String, Option<Choice>, Reply<()>),
     Pause(String, Reply<()>),
     Resume(String, Reply<()>),
@@ -52,7 +58,7 @@ pub enum Message {
     UndoClear(Reply<()>),
     ClearFinished(Reply<()>),
     Copied(String, Reply<()>),
-    FromChrome(String, Reply<()>),
+    FromChrome(String, bool, Reply<()>),
     Catch(String, Box<Facts>, Reply<()>),
     FileToShow(String, Reply<PathBuf>),
     FileToOpen(String, Reply<PathBuf>),
@@ -72,6 +78,7 @@ struct Check {
     facts: Facts,
     folder: PathBuf,
     video: Option<Found>,
+    sign_in: Option<SignIn>,
 }
 
 /// A video being fetched. Dropping it stops the helper's programs.
@@ -124,6 +131,8 @@ struct Job {
     cleared: bool,
     /// Set for a video. `temporary` is then a folder.
     video: Option<Chosen>,
+    /// For a video, in memory only: after a restart there is none.
+    sign_in: Option<SignIn>,
     task: Option<Task>,
     /// What the database holds.
     saved: Option<Record>,
@@ -175,6 +184,7 @@ impl Job {
             recheck: true,
             cleared: false,
             video: record.video,
+            sign_in: None,
             task: None,
         };
         match restored.state {
@@ -288,7 +298,7 @@ pub struct Manager {
     /// The last copied link given to the screens. Held in memory only.
     last_copied: Option<String>,
     /// A link from Chrome that no screen has been told of yet.
-    from_chrome: Option<String>,
+    from_chrome: Option<(String, bool)>,
     jobs: Vec<Job>,
     checks: VecDeque<Check>,
     store: Store,
@@ -406,8 +416,8 @@ impl Manager {
             Message::Watch(sink, reply) => {
                 self.sink = Some(sink);
                 self.send_list();
-                if let Some(link) = self.from_chrome.take() {
-                    self.emit(Update::FromChrome { link });
+                if let Some((link, signed_in)) = self.from_chrome.take() {
+                    self.emit(Update::FromChrome { link, signed_in });
                 }
                 let _ = reply.send(Ok(()));
             }
@@ -425,8 +435,8 @@ impl Manager {
                     Err(GrabError::CannotWrite)
                 });
             }
-            Message::Checked(link, facts, video, reply) => {
-                let _ = reply.send(self.store_check(link, *facts, video));
+            Message::Checked(link, facts, video, sign_in, reply) => {
+                let _ = reply.send(self.store_check(link, *facts, video, sign_in));
             }
             Message::Add(check, choice, reply) => {
                 let _ = reply.send(self.add(&check, choice).await);
@@ -465,11 +475,11 @@ impl Manager {
                 self.copied(&text);
                 let _ = reply.send(Ok(()));
             }
-            Message::FromChrome(link, reply) => {
+            Message::FromChrome(link, signed_in, reply) => {
                 // Kept while Grab is still starting and no screen listens.
                 match self.sink {
-                    Some(_) => self.emit(Update::FromChrome { link }),
-                    None => self.from_chrome = Some(link),
+                    Some(_) => self.emit(Update::FromChrome { link, signed_in }),
+                    None => self.from_chrome = Some((link, signed_in)),
                 }
                 let _ = reply.send(Ok(()));
             }
@@ -535,6 +545,7 @@ impl Manager {
         link: String,
         facts: Facts,
         video: Option<Found>,
+        sign_in: Option<SignIn>,
     ) -> Result<LinkCheck, GrabError> {
         let folder = self.folder.clone();
         let name = self.free_name(&folder, &facts.name)?;
@@ -556,13 +567,14 @@ impl Manager {
             facts,
             folder,
             video,
+            sign_in,
         });
         Ok(check)
     }
 
     /// Adds a file Chrome was about to download, to start at once.
     async fn catch(&mut self, link: String, facts: Facts) -> Result<(), GrabError> {
-        let check = self.store_check(link, facts, None)?;
+        let check = self.store_check(link, facts, None, None)?;
         self.add(&check.check_id, None).await
     }
 
@@ -572,6 +584,7 @@ impl Manager {
             .iter()
             .find(|check| check.id == check_id)
             .ok_or(GrabError::OutOfDate)?;
+        let sign_in = check.sign_in.clone();
         let (link, mut facts, folder) = (
             check.link.clone(),
             check.facts.clone(),
@@ -615,6 +628,7 @@ impl Manager {
             recheck: false,
             cleared: false,
             video,
+            sign_in,
             task: None,
             saved: None,
         };
@@ -666,6 +680,7 @@ impl Manager {
             link: job.link.clone(),
             choice,
             folder,
+            sign_in: job.sign_in.clone(),
         };
         let work = self.helper.clone().download(request, progress.clone());
         let ended = progress.clone();

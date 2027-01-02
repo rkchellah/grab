@@ -94,6 +94,8 @@ pub enum Update {
     /// A link the extension's button or menu sent: open the add dialog with it.
     FromChrome {
         link: String,
+        /// The YouTube sign-in came with it.
+        signed_in: bool,
     },
 }
 

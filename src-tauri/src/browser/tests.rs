@@ -78,6 +78,11 @@ fn a_message_through_the_pipe_is_answered_and_the_other_end_is_known() {
     assert_eq!(shows.load(Ordering::SeqCst), 1);
     assert!(ask(r#"{"v":1,"type":"send","url":"file:///c:/x"}"#).contains("invalidLink"));
     assert!(ask("nonsense").contains("badMessage"));
+    let cookies = r#"[{"name":"a","value":"b","domain":".youtube.com","path":"/","secure":true,"expires":9}]"#;
+    let signed =
+        |url: &str| format!(r#"{{"v":1,"type":"send","url":"{url}","cookies":{cookies}}}"#);
+    assert_eq!(ask(&signed("https://youtu.be/a")), ok);
+    assert!(ask(&signed("https://a.test/x")).contains("badMessage"));
 
     std::fs::remove_file(folder.path.join("chrome-host.json")).unwrap();
     assert!(ask(r#"{"v":1,"type":"ping"}"#).contains("refused"));
