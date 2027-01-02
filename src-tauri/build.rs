@@ -49,11 +49,13 @@ fn replace_default_manifest() -> Result<(), Box<dyn Error>> {
 }
 
 /// Puts aria2 and the video helpers beside the program, which is where Grab
-/// looks for them, with their licences. `npm run fetch:programs` gets
-/// them. Without them Grab still builds and opens,
-/// and says which part is missing.
+/// looks for them, with their licences, and the built Chrome extension in a
+/// folder of its own. `npm run fetch:programs` gets the programs and `npm run
+/// build` makes the extension. Without them Grab still builds and opens, and
+/// says which part is missing.
 fn copy_programs() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=binaries");
+    println!("cargo::rerun-if-changed=../dist-extension");
 
     // OUT_DIR is somewhere below target/debug or target/release.
     let profile = env::var("PROFILE")?;
@@ -63,17 +65,28 @@ fn copy_programs() -> Result<(), Box<dyn Error>> {
         .find(|folder| folder.ends_with(&profile))
         .ok_or("could not find the folder the program is built into")?;
 
-    let Ok(files) = fs::read_dir("binaries") else {
+    copy_folder(Path::new("binaries"), target)?;
+    copy_folder(Path::new("../dist-extension"), &target.join("extension"))
+}
+
+/// Copies what is in `from`, if it is there, into `to`.
+fn copy_folder(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
+    let Ok(files) = fs::read_dir(from) else {
         return Ok(());
     };
+    fs::create_dir_all(to)?;
     for file in files {
         let file = file?;
-        let to = target.join(file.file_name());
+        let copy = to.join(file.file_name());
+        if file.file_type()?.is_dir() {
+            copy_folder(&file.path(), &copy)?;
+            continue;
+        }
         // The helpers are large, and a running one cannot be overwritten.
         let size = |path: &Path| fs::metadata(path).map(|found| found.len()).ok();
         let newer = |path: &Path| fs::metadata(path).and_then(|found| found.modified()).ok();
-        if size(&to) != size(&file.path()) || newer(&to) < newer(&file.path()) {
-            fs::copy(file.path(), to)?;
+        if size(&copy) != size(&file.path()) || newer(&copy) < newer(&file.path()) {
+            fs::copy(file.path(), copy)?;
         }
     }
     Ok(())

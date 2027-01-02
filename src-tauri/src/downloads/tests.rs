@@ -2176,3 +2176,64 @@ fn a_copied_link_reaches_the_screens_once() {
         core.shutdown().await;
     });
 }
+
+#[test]
+fn a_caught_download_starts_only_if_it_is_the_same_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        let catch = async |name: Option<&str>, size| {
+            let name = name.map(str::to_string);
+            core.catch(server.link("file.bin"), name, size).await
+        };
+
+        assert_eq!(catch(None, Some(999)).await, Err(GrabError::FileChanged));
+        server.set(|s| s.kind = Some("text/html"));
+        assert_eq!(catch(None, None).await, Err(GrabError::FileChanged));
+        server.set(|s| (s.kind, s.status) = (None, 403));
+        assert_eq!(catch(None, None).await, Err(GrabError::AccessDenied));
+        assert!(list(&core).await.is_empty());
+
+        server.set(|s| s.status = 200);
+        assert_eq!(catch(Some("../up/name.zip"), Some(1000)).await, Ok(()));
+        let done = finished(&core).await;
+        assert_eq!(done.name, "name.zip");
+        assert_eq!(folder.names(), ["name.zip"]);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_link_from_chrome_waits_for_the_screens() {
+    block_on(async {
+        let folder = Folder::new();
+        let core = core(&folder);
+        assert_eq!(
+            core.offer_from_chrome("file:///c:/x".to_string()).await,
+            Err(GrabError::InvalidLink)
+        );
+        core.offer_from_chrome("https://a.test/early".to_string())
+            .await
+            .unwrap();
+
+        let (send, receive) = mpsc::channel();
+        let watch = || {
+            let send = send.clone();
+            Box::new(move |update| {
+                if let Update::FromChrome { link } = update {
+                    let _ = send.send(link);
+                }
+            })
+        };
+        core.watch(watch()).await.unwrap();
+        core.offer_from_chrome("https://a.test/later".to_string())
+            .await
+            .unwrap();
+        // A screen that reloads is not given an old link again.
+        core.watch(watch()).await.unwrap();
+
+        let sent: Vec<String> = receive.try_iter().collect();
+        assert_eq!(sent, ["https://a.test/early", "https://a.test/later"]);
+        core.shutdown().await;
+    });
+}
