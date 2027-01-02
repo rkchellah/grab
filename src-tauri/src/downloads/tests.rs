@@ -1003,7 +1003,7 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
 
 /// Downloads all of `a.bin` into a folder that then refuses to take its name.
 async fn downloaded_but_unnamed(core: &Core, server: &Server, folder: &Folder) -> String {
-    // The file must not be complete before the folder refuses it.
+    // The file must not be complete before the folder refuses it (BUG-0012).
     server.set(|s| s.hold_end = true);
     start(core, server.link("a.bin")).await;
     let id = part_way(core).await.id;
