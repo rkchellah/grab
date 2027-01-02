@@ -47,6 +47,8 @@ struct Served {
     late: Duration,
     /// Pause after each 32 KiB, to leave time to act on a running download.
     slow: Duration,
+    /// Keep back the end of the file, so that it cannot finish yet.
+    hold_end: bool,
 }
 
 struct Server {
@@ -71,6 +73,7 @@ impl Server {
             late: Duration::ZERO,
             kind: None,
             slow: Duration::ZERO,
+            hold_end: false,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -198,7 +201,12 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     if now.cut == Cut::Chunked {
         let _ = write!(stream, "{end:x}\r\n");
     }
+    let mut sent = first;
     for piece in part[..end].chunks(32 * 1024) {
+        sent += piece.len();
+        while sent == size && size > 1 && served.lock().unwrap().hold_end {
+            thread::sleep(Duration::from_millis(10));
+        }
         if stream.write_all(piece).is_err() {
             return;
         }
@@ -911,15 +919,8 @@ fn deny_new_files(folder: &Folder, deny: bool) {
 fn retry_after_a_blocked_folder_keeps_the_downloaded_file() {
     block_on(async {
         let (server, folder) = (Server::new(2 * MIB), Folder::new());
-        server.set(|s| s.slow = Duration::from_millis(60));
         let core = core(&folder);
-        start(&core, server.link("a.bin")).await;
-        let id = part_way(&core).await.id;
-
-        deny_new_files(&folder, true);
-        let (_, error) = failed(&core).await;
-        deny_new_files(&folder, false);
-        assert_eq!(error, GrabError::CannotWrite);
+        let id = downloaded_but_unnamed(&core, &server, &folder).await;
         assert!(part_of(&folder) == *server.body(), "not all downloaded");
 
         server.asked.lock().unwrap().clear();
@@ -1002,10 +1003,12 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
 
 /// Downloads all of `a.bin` into a folder that then refuses to take its name.
 async fn downloaded_but_unnamed(core: &Core, server: &Server, folder: &Folder) -> String {
-    server.set(|s| s.slow = Duration::from_millis(60));
+    // The file must not be complete before the folder refuses it.
+    server.set(|s| s.hold_end = true);
     start(core, server.link("a.bin")).await;
     let id = part_way(core).await.id;
     deny_new_files(folder, true);
+    server.set(|s| s.hold_end = false);
     let (_, error) = failed(core).await;
     deny_new_files(folder, false);
     assert_eq!(error, GrabError::CannotWrite);

@@ -63,6 +63,9 @@ pub fn start(
             program: std::env::current_exe()?,
         })
     };
+    if let Err(error) = registration()?.follow_program() {
+        eprintln!("could not point Chrome at this copy of Grab: {error}");
+    }
     let server = Server {
         core,
         registration: registration()?,

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::ORIGIN;
 use crate::shared::process::CREATE_NO_WINDOW;
@@ -59,14 +59,7 @@ impl Registration {
 
     /// Only when the user presses Connect Chrome.
     pub fn connect(&self) -> io::Result<()> {
-        let manifest = json!({
-            "name": self.host,
-            "description": "Grab",
-            "path": self.program,
-            "type": "stdio",
-            "allowed_origins": [ORIGIN],
-        });
-        fs::write(self.manifest(), manifest.to_string())?;
+        self.write_manifest()?;
         let path = self.manifest();
         let set = reg(&["add", &self.key(), "/ve", "/t", "REG_SZ", "/f", "/d"])?
             .arg(path)
@@ -74,6 +67,32 @@ impl Registration {
         if !set.success() {
             let _ = fs::remove_file(self.manifest());
             return Err(io::Error::other("the registry key was not written"));
+        }
+        Ok(())
+    }
+
+    fn write_manifest(&self) -> io::Result<()> {
+        let manifest = json!({
+            "name": self.host,
+            "description": "Grab",
+            "path": self.program,
+            "type": "stdio",
+            "allowed_origins": [ORIGIN],
+        });
+        fs::write(self.manifest(), manifest.to_string())
+    }
+
+    /// If Chrome was connected to a Grab somewhere else, such as an older copy,
+    /// points it at this one. The registry names the manifest, not the program,
+    /// so it stays as it is.
+    pub fn follow_program(&self) -> io::Result<()> {
+        if self.status() == Status::Off {
+            return Ok(());
+        }
+        let named = fs::read(self.manifest())?;
+        let named: Option<Value> = serde_json::from_slice(&named).ok();
+        if named.is_none_or(|manifest| manifest["path"] != json!(self.program)) {
+            self.write_manifest()?;
         }
         Ok(())
     }
@@ -121,7 +140,7 @@ fn reg(arguments: &[&str]) -> io::Result<Command> {
 mod tests {
     use std::fs;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::{Registration, Status, reg};
     use crate::shared::random_hex;
@@ -171,5 +190,27 @@ mod tests {
                 .unwrap()
                 .success()
         );
+    }
+
+    #[test]
+    fn a_registered_grab_that_has_moved_is_followed() {
+        let folder = Folder::new();
+        let at = |program: &str| Registration {
+            hosts: r"HKCU\Software\GrabTest-unused".to_string(),
+            host: "test.grab.host".to_string(),
+            folder: folder.path.clone(),
+            program: folder.path.join(program),
+        };
+        let named = || {
+            let manifest = fs::read(at("").manifest()).unwrap();
+            serde_json::from_slice::<Value>(&manifest).unwrap()["path"].clone()
+        };
+
+        at("new.exe").follow_program().unwrap();
+        assert!(folder.names().is_empty(), "registered by itself");
+
+        at("old.exe").write_manifest().unwrap();
+        at("new.exe").follow_program().unwrap();
+        assert_eq!(named(), json!(at("new.exe").program));
     }
 }
