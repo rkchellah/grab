@@ -3,6 +3,7 @@
 mod caption;
 #[cfg(test)]
 mod real_sites;
+mod taskbar;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
@@ -55,7 +56,7 @@ pub fn run() -> tauri::Result<()> {
                     let _ = window.set_focus();
                 }
             };
-            let bridge = browser::start(core, data, &app.config().identifier, show)?;
+            let bridge = browser::start(core.clone(), data, &app.config().identifier, show)?;
             app.manage(bridge);
             if let Some(window) = app.get_webview_window("main") {
                 caption::hide_text(&window);
@@ -64,6 +65,13 @@ pub fn run() -> tauri::Result<()> {
                 if let Err(error) = window.set_zoom(ZOOM) {
                     eprintln!("could not set the size of the page: {error}");
                 }
+                tauri::async_runtime::spawn(async move {
+                    let hear = move |news| taskbar::show(&window, news);
+                    // Without it the taskbar says nothing, and all else works.
+                    if core.report_to(Box::new(hear)).await.is_err() {
+                        eprintln!("the taskbar cannot follow the downloads");
+                    }
+                });
             }
             Ok(())
         })

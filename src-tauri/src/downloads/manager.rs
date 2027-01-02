@@ -12,6 +12,7 @@ use reqwest::Client;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout};
 
+use super::activity::{Activity, Hear, Seen};
 use super::aria2::{Aria2, Status};
 use super::link::{self, Facts};
 use super::model::{
@@ -39,6 +40,7 @@ type Reply<T> = oneshot::Sender<Result<T, GrabError>>;
 
 pub enum Message {
     Watch(Sink, Reply<()>),
+    Report(Hear, Reply<()>),
     Folder(Reply<PathBuf>),
     SetFolder(PathBuf, Reply<()>),
     Checked(
@@ -296,6 +298,8 @@ pub struct Manager {
     engine: Option<Aria2>,
     helper: Arc<dyn VideoHelper>,
     sink: Option<Sink>,
+    /// Who is told what is worth showing outside the window.
+    report: Option<(Hear, Activity)>,
     /// The last copied link given to the screens. Held in memory only.
     last_copied: Option<String>,
     /// A link from Chrome that no screen has been told of yet.
@@ -328,6 +332,7 @@ impl Manager {
             engine: None,
             helper,
             sink: None,
+            report: None,
             last_copied: None,
             from_chrome: None,
             jobs,
@@ -409,11 +414,24 @@ impl Manager {
                 next_save = Instant::now() + SAVE;
             }
             self.persist(bytes_too);
+            self.tell();
+        }
+    }
+
+    /// Says what has changed since the last turn of the loop.
+    fn tell(&mut self) {
+        if let Some((hear, activity)) = &mut self.report {
+            activity.look(seen(&self.jobs)).into_iter().for_each(hear);
         }
     }
 
     async fn handle(&mut self, message: Message) {
         match message {
+            Message::Report(hear, reply) => {
+                let activity = Activity::new(seen(&self.jobs));
+                self.report = Some((hear, activity));
+                let _ = reply.send(Ok(()));
+            }
             Message::Watch(sink, reply) => {
                 self.sink = Some(sink);
                 self.send_list();
@@ -1405,6 +1423,16 @@ fn record(job: &mut Job, status: &Status) {
                 .map(|total| pieces::parts(&status.bitfield, total, status.piece_length));
         }
     }
+}
+
+/// The downloads the list shows, as `Activity` wants them.
+fn seen(jobs: &[Job]) -> impl Iterator<Item = Seen<'_>> {
+    jobs.iter().filter(|job| !job.cleared).map(|job| Seen {
+        id: &job.id,
+        state: &job.state,
+        received: job.received,
+        total: job.facts.total,
+    })
 }
 
 fn publish(job: &Job) -> Result<(String, u64), GrabError> {

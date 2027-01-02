@@ -16,7 +16,7 @@ use super::manager::Message;
 use super::model::{Download, DownloadState, PauseReason, Update};
 use super::store::{Record, Store};
 use super::{Boxed, Choice, Core, Found, GrabError, Offer, Request, Shared, VideoHelper};
-use super::{Cookie, SignIn};
+use super::{Cookie, News, Overall, SignIn};
 use crate::shared::testing::Folder;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -509,6 +509,34 @@ fn a_redirect_does_not_tell_the_next_site_the_link() {
         assert_eq!(server.asked.lock().unwrap().len(), 2);
         let served = server.served.lock().unwrap();
         assert!(!served.referred.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn a_download_reports_its_progress_and_its_end() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(40));
+        let core = core(&folder);
+        let (tell, heard) = mpsc::channel();
+        let hear = move |news| {
+            let _ = tell.send(news);
+        };
+        core.report_to(Box::new(hear)).await.unwrap();
+
+        start(&core, server.link("a.bin")).await;
+        finished(&core).await;
+        // The loop says it after the turn that finished the file.
+        core.save_folder().await.unwrap();
+
+        let news: Vec<News> = heard.try_iter().collect();
+        assert_eq!(news.iter().filter(|news| **news == News::Ended).count(), 1);
+        assert!(
+            news.iter()
+                .any(|news| matches!(news, News::Overall(Overall::Percent(1..100))))
+        );
+        assert_eq!(news.last(), Some(&News::Overall(Overall::Idle)));
+        core.shutdown().await;
     });
 }
 
