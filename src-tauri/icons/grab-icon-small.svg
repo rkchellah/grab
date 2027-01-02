@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Grab">
-  <!-- For the 16px picture in icon.ico, and doubled for 32px. A whole G with the crossbar joined:
-       gaps this small would make it read as a C with lines. -->
-  <path fill="#d96a0b" d="M4 1H14V4H5Q4 4 4 5V11Q4 12 5 12H11V10H7V7H14V12Q14 15 11 15H4Q1 15 1 12V4Q1 1 4 1Z"/>
+  <!-- The 16px picture in icon.ico: one piece and one wide gap, so that the
+       gap can still be seen. -->
+  <rect width="16" height="16" rx="3.5" fill="#52c08a"/>
+  <path fill="#1d2025" d="M6 2h4v3H6zM6 7h4v1h3l-5 5-5-5h3z"/>
 </svg>

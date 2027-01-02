@@ -15,9 +15,9 @@ const tauri = join(
   "node_modules/@tauri-apps/cli/tauri.js",
 );
 const drawings = [
-  ["grab-icon-small.svg", [16, 32]],
+  ["grab-icon-small.svg", [16]],
   ["grab-icon-24.svg", [24]],
-  ["grab-icon.svg", [48, 64, 256]],
+  ["grab-icon.svg", [32, 48, 64, 256]],
 ];
 
 const work = mkdtempSync(join(tmpdir(), "grab-icon-"));
