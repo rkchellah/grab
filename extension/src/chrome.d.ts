@@ -73,6 +73,9 @@ declare const chrome: {
   };
   action: {
     setBadgeText(details: { text: string }): Promise<void>;
+    getBadgeText(details: object): Promise<string>;
+    setBadgeBackgroundColor(details: { color: string }): Promise<void>;
+    setTitle(details: { title: string }): Promise<void>;
   };
   tabs: {
     query(query: {

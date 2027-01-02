@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { plainButton } from "../../src/shared";
+import { clearTaken } from "./badge";
 import { catching } from "./catch";
 import { ask, onWeb } from "./host";
 import { Switch } from "./Switch";
@@ -58,6 +59,7 @@ export function Popup() {
       ([wanted, allowed]) => setOn(wanted && allowed),
     );
     void signingIn().then(setSignin);
+    void clearTaken();
     // What went wrong with the right-click menu, shown once.
     void chrome.storage.local.get("menuProblem").then(({ menuProblem }) => {
       if (typeof menuProblem !== "string") return;

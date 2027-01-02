@@ -142,3 +142,13 @@ test("catching stays off when Chrome says no", async () => {
   expect(text()).not.toContain("could not ask");
   expect(store.catch).toBeUndefined();
 });
+
+test("opening the popup takes down the OK", async () => {
+  const fake = fakeChrome();
+  await fake.chrome.action.setBadgeText({ text: "OK" });
+  vi.stubGlobal("chrome", fake.chrome);
+  render(<Popup />);
+  await vi.waitFor(async () =>
+    expect(await fake.chrome.action.getBadgeText({})).toBe(""),
+  );
+});

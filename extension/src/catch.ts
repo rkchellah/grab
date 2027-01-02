@@ -1,5 +1,6 @@
 // Hands a download of Chrome's to Grab. The rule: a download is never lost.
 // It is paused, not cancelled, until Grab says it has saved the link.
+import { showTaken } from "./badge";
 import { ask, onWeb } from "./host";
 
 // One key for each download we hold, so that two at once cannot undo each
@@ -82,6 +83,8 @@ export async function take(item: DownloadItem) {
     if (answer !== "ok" || !(await stillFine(item.id)))
       return await release(item.id);
     await chrome.storage.local.set({ [key(item.id)]: "taken" });
+    // Not awaited: removing Chrome's copy does not wait for a sign.
+    void showTaken(item.filename.split(/[\\/]/).pop() ?? "");
     await drop(item.id);
   } finally {
     busy.delete(item.id);

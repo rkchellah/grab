@@ -1,5 +1,6 @@
 // The service worker. Chrome stops it when it is quiet and starts it again for
 // an event, so every listener is added at once, at the top.
+import { clearTaken, showProblem } from "./badge";
 import { recover, take } from "./catch";
 import { type Answer, ask, onWeb } from "./host";
 import { SIGN_IN, sendLink } from "./signin";
@@ -16,6 +17,9 @@ function listen() {
 
 listen();
 void recover();
+// A worker that is only now starting has no timer left, so an "OK" still on the
+// icon is an old one: Chrome stopped the worker before it could take it down.
+void clearTaken();
 
 const names = (granted: Granted, wanted: string[] | undefined) =>
   wanted?.some((one) =>
@@ -83,5 +87,5 @@ async function sendPicture(url: string) {
 async function report(answer: Answer | "noAddress") {
   const failed = answer !== "ok";
   await chrome.storage.local.set({ menuProblem: failed ? answer : null });
-  await chrome.action.setBadgeText({ text: failed ? "!" : "" });
+  await showProblem(failed);
 }
