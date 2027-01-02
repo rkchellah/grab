@@ -33,6 +33,7 @@ export function fakeChrome({
   stored = {} as Record<string, unknown>,
   items = [] as DownloadItem[],
   granted = true,
+  cookies = [] as ChromeCookie[],
 } = {}) {
   const store: Record<string, unknown> = { ...stored };
   const list = new Map(items.map((one) => [one.id, { ...one }]));
@@ -84,10 +85,11 @@ export function fakeChrome({
         request: vi.fn(async () => granted),
         remove: vi.fn(async () => true),
         contains: vi.fn(async () => granted),
-        onAdded: event<[{ permissions?: string[] }]>(),
-        onRemoved: event<[{ permissions?: string[] }]>(),
+        onAdded: event<[Granted]>(),
+        onRemoved: event<[Granted]>(),
       },
       downloads,
+      cookies: { getAll: vi.fn(async () => cookies) },
       contextMenus: {
         create: vi.fn(),
         onClicked: event<[{ linkUrl?: string }]>(),

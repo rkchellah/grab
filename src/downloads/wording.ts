@@ -1,4 +1,5 @@
 // Every sentence that explains a GrabError.
+import { isYouTubeHost } from "../shared";
 import type { Download, GrabError } from "./contract";
 import { formatSize } from "./format";
 
@@ -58,13 +59,36 @@ const ROBOT =
   "The website is not letting Grab in right now, because it thinks Grab is a robot. Wait a while, then";
 const LIVE = "This video is live. Grab cannot download live video.";
 
+// For YouTube there is a way in: the sign-in that comes with a link from Chrome.
+// Grab forgets it when it closes.
+const AGAIN =
+  "Send it from Chrome again, with Use my YouTube sign-in turned on.";
+
+function youTubeRefusal({ kind }: GrabError): string | null {
+  if (kind === "signInNeeded")
+    return `This video can only be watched after signing in. ${AGAIN}`;
+  if (kind === "robotCheck")
+    return `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${AGAIN}`;
+  return null;
+}
+
+function onYouTube(link: string): boolean {
+  try {
+    return isYouTubeHost(new URL(link.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
+
 const NAME_TAKEN =
   "There is already a file with this name in the folder. Choose another name.";
 const NAME_NOT_ALLOWED =
   'Windows does not allow this name. Choose another, without any of \\ / : * ? " < > |.';
 
 /** Shown under the link field, and for anything else in the add dialog. */
-export function linkErrorText(error: GrabError): string {
+export function linkErrorText(error: GrabError, link = ""): string {
+  const refusal = onYouTube(link) ? youTubeRefusal(error) : null;
+  if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":
       return "This is not a link Grab can use. It has to start with http:// or https://.";
@@ -109,6 +133,8 @@ export function linkErrorText(error: GrabError): string {
 }
 
 function failureReason(download: Download, error: GrabError): string {
+  const refusal = isYouTubeHost(download.host) ? youTubeRefusal(error) : null;
+  if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":
       return "This link does not work. Copy it again from the page you got it from.";

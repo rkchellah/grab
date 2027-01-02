@@ -40,3 +40,33 @@ test("adds the menu when installed", async () => {
     contexts: ["link"],
   });
 });
+
+test("a right-clicked YouTube link takes the cookies along", async () => {
+  const { chrome } = await start({
+    stored: { signin: true },
+    cookies: [
+      {
+        name: "SID",
+        value: "made-up",
+        domain: ".youtube.com",
+        path: "/",
+        secure: true,
+      },
+    ],
+  });
+  chrome.contextMenus.onClicked.fire({ linkUrl: "https://youtu.be/1" });
+  await vi.waitFor(() =>
+    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalled(),
+  );
+  expect(chrome.runtime.sendNativeMessage.mock.calls[0]?.[1]).toHaveProperty(
+    "cookies",
+  );
+});
+
+test("losing either sign-in permission switches it off", async () => {
+  const { chrome, store } = await start();
+  chrome.permissions.onAdded.fire({ permissions: ["cookies"] });
+  expect(store.signin).toBe(true);
+  chrome.permissions.onRemoved.fire({ origins: ["https://*.youtube.com/*"] });
+  expect(store.signin).toBe(false);
+});

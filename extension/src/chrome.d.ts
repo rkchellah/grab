@@ -19,7 +19,16 @@ type DownloadItem = {
   canResume: boolean;
 };
 
-type Granted = { permissions?: string[] };
+type Granted = { permissions?: string[]; origins?: string[] };
+
+type ChromeCookie = {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  expirationDate?: number;
+};
 
 declare const chrome: {
   runtime: {
@@ -49,6 +58,10 @@ declare const chrome: {
     cancel(id: number): Promise<void>;
     erase(query: { id: number }): Promise<unknown>;
     onCreated: ChromeEvent<[DownloadItem]>;
+  };
+  /** Missing until the "cookies" permission is given. */
+  cookies?: {
+    getAll(query: { domain: string }): Promise<ChromeCookie[]>;
   };
   contextMenus: {
     create(item: { id: string; title: string; contexts: string[] }): void;

@@ -7,9 +7,20 @@ const HOST = "io.github.rkchellah.grab";
 // https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
 export const WAIT_MS = 22_000;
 
+/** One cookie, as the contract with Grab has it. */
+export type Cookie = {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  /** Whole seconds since 1970. */
+  expires?: number;
+};
+
 export type Message =
   | { type: "ping" }
-  | { type: "send"; url: string }
+  | { type: "send"; url: string; cookies?: Cookie[] }
   | { type: "catch"; url: string; fileName?: string; size?: number };
 
 const ERRORS = [

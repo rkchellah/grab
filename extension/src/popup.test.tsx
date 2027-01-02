@@ -17,7 +17,10 @@ function show(options: Parameters<typeof fakeChrome>[0] = {}) {
   return { ...fake, user: userEvent.setup() };
 }
 const text = () => document.body.textContent ?? "";
-const toggle = () => screen.getByRole("switch") as HTMLInputElement;
+const named = (name: string) =>
+  screen.getByRole("switch", { name }) as HTMLInputElement;
+const toggle = () => named("Let Grab catch downloads");
+const youtube = () => named("Use my YouTube sign-in");
 
 test("sends the page, once", async () => {
   const { user, chrome } = show();
@@ -76,4 +79,36 @@ test("shows what went wrong with the right-click menu, once", async () => {
   await screen.findByText("Grab did not take this link.");
   expect(store.menuProblem).toBeUndefined();
   expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: "" });
+});
+
+test("the YouTube switch warns first, and asks Chrome only on Turn on", async () => {
+  const { user, chrome, store } = show();
+  await user.click(youtube());
+  expect(text()).toContain("YouTube can block an account used this way");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  expect(chrome.permissions.request).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(youtube().checked).toBe(false);
+  await user.click(youtube());
+  await user.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(chrome.permissions.request).toHaveBeenCalledWith({
+    permissions: ["cookies"],
+    origins: ["https://*.youtube.com/*"],
+  });
+  expect(store.signin).toBe(true);
+  await user.click(youtube());
+  expect(store.signin).toBe(false);
+  expect(chrome.permissions.remove).toHaveBeenCalledWith({
+    permissions: ["cookies"],
+    origins: ["https://*.youtube.com/*"],
+  });
+});
+
+test("the YouTube switch stays off when Chrome says no", async () => {
+  const { user, store } = show({ granted: false });
+  await user.click(youtube());
+  await user.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(youtube().checked).toBe(false);
+  expect(text()).toContain("the YouTube sign-in stays off");
+  expect(store.signin).toBeUndefined();
 });

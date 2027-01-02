@@ -76,3 +76,18 @@ test("sizes, speeds and times", () => {
   expect(formatTimeLeft(3599)).toBe("1 h 0 min left");
   expect(formatTimeLeft(5400)).toBe("1 h 30 min left");
 });
+
+test("a refused YouTube download says to send it from Chrome again", () => {
+  for (const error of [errors.signInNeeded, errors.robotCheck]) {
+    const youtube = { ...download(false), host: "www.youtube.com" };
+    expect(failureText(youtube, error)).toContain("Send it from Chrome again");
+    expect(linkErrorText(error, "https://youtu.be/1")).toContain(
+      "Send it from Chrome again",
+    );
+    const other = { ...download(false), host: "youtube.com.evil.test" };
+    expect(failureText(other, error)).not.toContain("from Chrome");
+    expect(
+      linkErrorText(error, "https://evil.test/?u=youtube.com"),
+    ).not.toContain("from Chrome");
+  }
+});
