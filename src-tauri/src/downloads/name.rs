@@ -40,11 +40,38 @@ pub fn renamed(current: &str, stem: &str) -> Option<String> {
 }
 
 /// The name a server asks for, or the last part of the link, made safe.
-pub fn from_reply(disposition: Option<&str>, link_path: &str) -> String {
+pub fn from_reply(
+    disposition: Option<&str>,
+    link_path: &str,
+    content_type: Option<&str>,
+) -> String {
     let asked = disposition.and_then(from_disposition);
     let last = link_path.rsplit('/').find(|part| !part.is_empty());
     let from_link = || last.map(|part| percent_decode_str(part).decode_utf8_lossy().into_owned());
-    clean(&asked.or_else(from_link).unwrap_or_default())
+    let name = clean(&asked.or_else(from_link).unwrap_or_default());
+    // A name with no ending at all says nothing to Windows of what the file is.
+    // One that is there is never replaced or doubted.
+    match content_type.and_then(picture_ending) {
+        Some(ending) if !name.contains('.') => clean(&format!("{name}.{ending}")),
+        _ => name,
+    }
+}
+
+/// The ending for the few kinds of picture that a link often serves without
+/// one, such as `.../Abc123?format=jpg`. The media types are as registered:
+/// https://www.iana.org/assignments/media-types/media-types.xhtml#image
+fn picture_ending(content_type: &str) -> Option<&'static str> {
+    let kind = content_type.split(';').next().unwrap_or_default().trim();
+    [
+        ("image/jpeg", "jpg"),
+        ("image/png", "png"),
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("image/avif", "avif"),
+    ]
+    .iter()
+    .find(|(known, _)| kind.eq_ignore_ascii_case(known))
+    .map(|(_, ending)| *ending)
 }
 
 /// Reads `filename*` or `filename` from a Content-Disposition header (RFC 6266).
@@ -275,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_server_name_wins_over_the_link() {
-        let name = |header| from_reply(Some(header), "/files/link%20name.zip");
+        let name = |header| from_reply(Some(header), "/files/link%20name.zip", None);
         assert_eq!(name("attachment; filename=\"a;b.pdf\""), "a;b.pdf");
         assert_eq!(name("attachment; filename=plain.txt"), "plain.txt");
         assert_eq!(
@@ -287,8 +314,39 @@ mod tests {
             "up.txt"
         );
         assert_eq!(name("inline"), "link name.zip");
-        assert_eq!(from_reply(None, "/a/b%2F..%2Fc.bin"), "c.bin");
-        assert_eq!(from_reply(None, "/"), "download");
+        assert_eq!(from_reply(None, "/a/b%2F..%2Fc.bin", None), "c.bin");
+        assert_eq!(from_reply(None, "/", None), "download");
+    }
+
+    #[test]
+    fn a_picture_with_no_ending_gets_its_types_ending() {
+        let name = |path, kind| from_reply(None, path, Some(kind));
+        for (kind, ending) in [
+            ("image/jpeg", "jpg"),
+            ("image/png", "png"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/avif", "avif"),
+            ("IMAGE/JPEG; charset=binary", "jpg"),
+        ] {
+            assert_eq!(name("/media/Abc123", kind), format!("Abc123.{ending}"));
+        }
+        // An ending that is there stays, whatever the type says.
+        assert_eq!(name("/setup.exe", "image/png"), "setup.exe");
+        assert_eq!(name("/photo.jpg", "image/png"), "photo.jpg");
+        assert_eq!(name("/me.at.home", "image/png"), "me.at.home");
+        for kind in [
+            "image/svg+xml",
+            "image/jpegx",
+            "text/plain",
+            "video/mp4",
+            "",
+        ] {
+            assert_eq!(name("/Abc123", kind), "Abc123", "{kind}");
+        }
+        assert_eq!(name("/", "image/gif"), "download.gif");
+        let asked = from_reply(Some("attachment; filename=shot"), "/x", Some("image/png"));
+        assert_eq!(asked, "shot.png");
     }
 
     #[test]

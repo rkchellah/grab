@@ -147,7 +147,13 @@ async fn ask(client: &Client, link: &str) -> Result<(Result<Facts, GrabError>, b
     let web_page = describes && is_web_page(headers, disposition.as_deref());
 
     let facts = answered.map(|(total, can_resume)| Facts {
-        name: name::from_reply(disposition.as_deref(), reply.url().path()),
+        name: name::from_reply(
+            disposition.as_deref(),
+            reply.url().path(),
+            text(headers, header::CONTENT_TYPE)
+                .filter(|_| describes)
+                .as_deref(),
+        ),
         host,
         total,
         can_resume,
