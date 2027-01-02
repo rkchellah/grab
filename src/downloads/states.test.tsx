@@ -234,7 +234,7 @@ test("progress parts keep their colours in high contrast", () => {
     expect(part.className).toContain(
       part.getAttribute("data-arrived") === "true"
         ? "forced-colors:bg-[CanvasText]"
-        : "forced-colors:bg-[GrayText]",
+        : "forced-colors:bg-[Canvas]",
     );
 });
 

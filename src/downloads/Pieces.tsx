@@ -7,7 +7,9 @@ const COLOURS = {
 // With Windows high contrast on, backgrounds are replaced and the parts would
 // vanish (BUG-0011), so they are given that mode's own colours.
 const ARRIVED = "forced-colors:bg-[CanvasText]";
-const MISSING = "forced-colors:bg-[GrayText]";
+// Only a thin line, so that a part not yet here cannot pass for one that is.
+const MISSING =
+  "forced-colors:bg-[Canvas] forced-colors:border-b-2 forced-colors:border-[GrayText]";
 const KEEP = "forced-color-adjust-none";
 
 /** The 60 parts of a file, filled where that part has arrived. */
