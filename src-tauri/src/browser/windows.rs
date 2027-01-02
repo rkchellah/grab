@@ -61,6 +61,11 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn AllowSetForegroundWindow(process: u32) -> i32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
@@ -193,11 +198,29 @@ impl Drop for OwnSignIn {
     }
 }
 
-/// The program that made the pipe this client is connected to.
-pub fn server_program(pipe: &impl AsRawHandle) -> io::Result<PathBuf> {
+/// The process that made the pipe this client is connected to.
+fn server_id(pipe: &impl AsRawHandle) -> io::Result<u32> {
     let mut id = 0;
     // SAFETY: the handle is open while `pipe` is borrowed.
     succeeded(unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut id) })?;
+    Ok(id)
+}
+
+/// Lets the program at the other end bring its window to the front. Windows
+/// allows this to a process started by the one in front, as this one is when
+/// Chrome starts it, and otherwise refuses, which changes nothing: the window
+/// then stays behind.
+/// https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow
+pub fn let_server_take_front(pipe: &impl AsRawHandle) {
+    if let Ok(id) = server_id(pipe) {
+        // SAFETY: takes no pointers.
+        unsafe { AllowSetForegroundWindow(id) };
+    }
+}
+
+/// The program that made the pipe this client is connected to.
+pub fn server_program(pipe: &impl AsRawHandle) -> io::Result<PathBuf> {
+    let id = server_id(pipe)?;
     // SAFETY: takes no pointers.
     let process = unsafe { OpenProcess(QUERY_LIMITED_INFORMATION, 0, id) };
     if process == 0 {
