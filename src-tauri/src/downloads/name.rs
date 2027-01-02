@@ -151,12 +151,49 @@ pub fn clean(raw: &str) -> String {
     if trimmed.is_empty() {
         return FALLBACK.to_string();
     }
-    let short = shorten(trimmed);
-    if is_device(&short) {
+    // Cut again after: the new ending can be longer than the one it replaces.
+    let short = shorten(&without_shell_ending(shorten(trimmed)));
+    if is_device(&short) || is_shell_name(&short) {
         format!("_{short}")
     } else {
         short
     }
+}
+
+/// Windows Explorer acts on some files by itself, on no more than showing their
+/// folder, and a caught download reaches the folder without a click. The endings
+/// and names here, and in `is_device`, are those Chrome will not save:
+/// `IsShellIntegratedExtension` in net/base/filename_util_internal.cc and
+/// `IsReservedNameOnWindows` in base/files/file_util.cc, read 2027-01-02 at
+/// https://chromium.googlesource.com/chromium/src/+/main/
+/// One is added to them, `library-ms`: Explorer signs in to another computer
+/// from merely entering its folder (CVE-2025-24054),
+/// https://research.checkpoint.com/2025/cve-2025-24054-ntlm-exploit-in-the-wild/
+const SHELL_ENDINGS: [&str; 5] = ["local", "lnk", "scf", "url", "library-ms"];
+
+/// `name` with such an ending replaced, as Chrome replaces it. A leading dot
+/// counts: to Windows, `.lnk` is a shortcut.
+fn without_shell_ending(name: String) -> String {
+    let Some((stem, ending)) = name.rsplit_once('.') else {
+        return name;
+    };
+    // A class id as the ending hides what the file is (CVE-2004-0420).
+    let class_id = ending.starts_with('{') && ending.ends_with('}');
+    let known = SHELL_ENDINGS
+        .iter()
+        .any(|shell| ending.eq_ignore_ascii_case(shell));
+    if class_id || known {
+        format!("{stem}.download")
+    } else {
+        name
+    }
+}
+
+/// The names Explorer reads to decide how to show the folder they are in.
+fn is_shell_name(name: &str) -> bool {
+    ["desktop.ini", "thumbs.db"]
+        .iter()
+        .any(|shell| name.eq_ignore_ascii_case(shell))
 }
 
 /// Names Windows keeps for devices, with or without an extension.
@@ -165,7 +202,7 @@ fn is_device(name: &str) -> bool {
     let stem = stem.trim_end().to_ascii_uppercase();
     if matches!(
         stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
     ) {
         return true;
     }
@@ -217,7 +254,7 @@ pub fn candidates(name: &str) -> impl Iterator<Item = String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST, can_open, candidates, clean, from_reply, renamed, units};
+    use super::{LONGEST, can_open, candidates, clean, from_reply, from_title, renamed, units};
 
     #[test]
     fn hostile_names_stay_one_harmless_file_name() {
@@ -241,6 +278,43 @@ mod tests {
         ] {
             assert_eq!(clean(raw), safe, "for {raw:?}");
         }
+    }
+
+    #[test]
+    fn names_windows_acts_on_by_itself_are_made_harmless() {
+        for (given, kept) in [
+            ("a.lnk", "a.download"),
+            ("a.LNK", "a.download"),
+            ("a.lnk.", "a.download"),
+            ("a.Lnk . ", "a.download"),
+            ("a.scf", "a.download"),
+            ("a.url", "a.download"),
+            ("grab.exe.local", "grab.exe.download"),
+            ("x.library-ms", "x.download"),
+            (".lnk", ".download"),
+            ("a.{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "a.download"),
+            ("desktop.ini", "_desktop.ini"),
+            ("Desktop.INI. ", "_Desktop.INI"),
+            ("thumbs.db", "_thumbs.db"),
+            ("clock$.txt", "_clock$.txt"),
+            // Only the whole name and the last ending count.
+            ("my desktop.ini", "my desktop.ini"),
+            ("a.lnk.txt", "a.lnk.txt"),
+            ("lnk", "lnk"),
+        ] {
+            assert_eq!(clean(given), kept, "{given}");
+            assert_eq!(clean(kept), kept, "{given} again");
+        }
+        // Each way a name comes in.
+        assert_eq!(from_reply(None, "/a.lnk%20", None), "a.download");
+        let asked = from_reply(Some("attachment; filename=a.url"), "/x", None);
+        assert_eq!(asked, "a.download");
+        assert_eq!(from_title("desktop", "ini"), "_desktop.ini");
+        assert_eq!(renamed("a.ini", "desktop"), None);
+        assert_eq!(renamed("desktop.txt", "thumbs"), Some("thumbs.txt".into()));
+        // Cut to length, a name must not end in what was further along it.
+        let long = format!("{}.lnk.{}", "a".repeat(LONGEST - 4), "b".repeat(30));
+        assert!(clean(&long).ends_with("a.download"), "{}", clean(&long));
     }
 
     #[test]
