@@ -48,7 +48,8 @@ pub enum Message {
         Option<SignIn>,
         Reply<LinkCheck>,
     ),
-    Add(String, Option<Choice>, Reply<()>),
+    /// Replies with the sign-in the new download took with it.
+    Add(String, Option<Choice>, Reply<Option<SignIn>>),
     Pause(String, Reply<()>),
     Resume(String, Reply<()>),
     ResumeChecked(String, Result<Box<Facts>, GrabError>),
@@ -575,10 +576,14 @@ impl Manager {
     /// Adds a file Chrome was about to download, to start at once.
     async fn catch(&mut self, link: String, facts: Facts) -> Result<(), GrabError> {
         let check = self.store_check(link, facts, None, None)?;
-        self.add(&check.check_id, None).await
+        self.add(&check.check_id, None).await.map(drop)
     }
 
-    async fn add(&mut self, check_id: &str, choice: Option<Choice>) -> Result<(), GrabError> {
+    async fn add(
+        &mut self,
+        check_id: &str,
+        choice: Option<Choice>,
+    ) -> Result<Option<SignIn>, GrabError> {
         let check = self
             .checks
             .iter()
@@ -610,6 +615,7 @@ impl Manager {
         }
 
         let last = self.jobs.iter().map(|job| job.position).max();
+        let taken = sign_in.clone();
         let job = Job {
             id: new_name(16)?,
             position: last.unwrap_or(0) + 1,
@@ -649,7 +655,7 @@ impl Manager {
         }
         self.checks.retain(|check| check.id != check_id);
         self.send_list();
-        Ok(())
+        Ok(taken)
     }
 
     /// Hands a job to aria2 and marks it as running.
@@ -1325,6 +1331,8 @@ impl Manager {
                 job.pieces = Some(pieces::all(true));
                 job.state = DownloadState::Finished { finished_at: now() };
                 job.link.clear();
+                // Nothing is asked for again, so the cookies are let go.
+                job.sign_in = None;
             }
             Err(error) => job.state = DownloadState::Failed { error },
         }

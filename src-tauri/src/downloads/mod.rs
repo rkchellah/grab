@@ -205,7 +205,13 @@ impl Core {
     }
 
     pub(crate) async fn add(&self, check: String, choice: Option<Choice>) -> Result<(), GrabError> {
-        self.ask(|reply| Message::Add(check, choice, reply)).await
+        let taken = self.ask(|reply| Message::Add(check, choice, reply)).await?;
+        // The download has the cookies now, so the link Chrome sent need not.
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.as_ref().map(|(_, sign_in)| sign_in) == taken.as_ref() {
+            *sent = None;
+        }
+        Ok(())
     }
 
     pub(crate) async fn pause(&self, id: String) -> Result<(), GrabError> {

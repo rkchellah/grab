@@ -2328,6 +2328,9 @@ fn a_sign_in_goes_only_with_the_link_chrome_sent() {
             *videos.signed.lock().unwrap(),
             [None, None, sign_in.clone(), sign_in]
         );
+        // Once a download has the cookies, Grab lets go of the link's.
+        check(&link, true).await;
+        assert_eq!(videos.signed.lock().unwrap().last(), Some(&None));
 
         core.shutdown().await;
         let database = fs::read(folder.database()).unwrap();
