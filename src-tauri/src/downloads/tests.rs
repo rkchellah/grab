@@ -535,28 +535,31 @@ fn nothing_is_ever_overwritten() {
         let core = core(&folder);
 
         let check = start(&core, server.link("a.bin")).await;
-        assert_eq!(check.name, "a.1.bin");
+        assert_eq!(check.name, "a (1).bin");
         assert_eq!(check.taken_name.as_deref(), Some("a.bin"));
         // A second download of it must not share the first one's name.
-        assert_eq!(start(&core, server.link("a.bin")).await.name, "a.2.bin");
+        assert_eq!(start(&core, server.link("a.bin")).await.name, "a (2).bin");
         // A file that appears while downloading is left alone too.
-        fs::write(folder.path.join("a.1.bin"), "also mine").unwrap();
+        fs::write(folder.path.join("a (1).bin"), "also mine").unwrap();
 
         wait(&core, "both finished", |d| {
-            d.name == "a.3.bin" && matches!(d.state, DownloadState::Finished { .. })
+            d.name == "a (3).bin" && matches!(d.state, DownloadState::Finished { .. })
         })
         .await;
         wait(&core, "the second", |d| {
-            d.name == "a.2.bin" && matches!(d.state, DownloadState::Finished { .. })
+            d.name == "a (2).bin" && matches!(d.state, DownloadState::Finished { .. })
         })
         .await;
-        assert_eq!(folder.names(), ["a.1.bin", "a.2.bin", "a.3.bin", "a.bin"]);
+        assert_eq!(
+            folder.names(),
+            ["a (1).bin", "a (2).bin", "a (3).bin", "a.bin"]
+        );
         assert_eq!(
             fs::read_to_string(folder.path.join("a.bin")).unwrap(),
             "mine"
         );
         assert_eq!(
-            fs::read_to_string(folder.path.join("a.1.bin")).unwrap(),
+            fs::read_to_string(folder.path.join("a (1).bin")).unwrap(),
             "also mine"
         );
         core.shutdown().await;
