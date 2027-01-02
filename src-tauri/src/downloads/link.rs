@@ -37,6 +37,9 @@ pub fn client() -> Result<Client, GrabError> {
         .user_agent(AGENT)
         // Off in aria2 too, so that a link that checks out also downloads.
         .no_proxy()
+        // By default a redirect tells the next site the whole link before it,
+        // which can hold a key.
+        .referer(false)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .build()

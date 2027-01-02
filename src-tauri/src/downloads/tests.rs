@@ -50,6 +50,8 @@ struct Served {
     slow: Duration,
     /// Keep back the end of the file, so that it cannot finish yet.
     hold_end: bool,
+    /// Set once a request names the page it came from.
+    referred: Arc<AtomicBool>,
 }
 
 struct Server {
@@ -75,6 +77,7 @@ impl Server {
             kind: None,
             slow: Duration::ZERO,
             hold_end: false,
+            referred: Arc::default(),
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -126,6 +129,9 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     asked.lock().unwrap().push(range.clone());
 
     let mut now = served.lock().unwrap().clone();
+    if request.contains("\r\nreferer:") {
+        now.referred.store(true, Ordering::SeqCst);
+    }
     if now.cut != Cut::Reset {
         let _ = stream.read_exact(&mut byte);
     }
@@ -489,6 +495,20 @@ fn refusals_and_bad_links_say_why() {
         }
         assert!(folder.names().is_empty());
         core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_redirect_does_not_tell_the_next_site_the_link() {
+    block_on(async {
+        let server = Server::new(1000);
+        let client = super::link::client().unwrap();
+        let found = super::link::check_new(&client, &server.link("moved")).await;
+        assert!(found.is_ok());
+        // Both requests reached the server: the link, and where it led.
+        assert_eq!(server.asked.lock().unwrap().len(), 2);
+        let served = server.served.lock().unwrap();
+        assert!(!served.referred.load(Ordering::SeqCst));
     });
 }
 
