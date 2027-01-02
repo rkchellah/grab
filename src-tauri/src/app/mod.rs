@@ -1,5 +1,6 @@
 //! Window, navigation and start-up.
 
+mod caption;
 #[cfg(test)]
 mod real_sites;
 
@@ -33,6 +34,9 @@ pub fn run() -> tauri::Result<()> {
             let core = Core::new(program, folder, &data.join("grab.db"), video)
                 .map_err(|_| "could not start the downloads")?;
             app.manage(core);
+            if let Some(window) = app.get_webview_window("main") {
+                caption::hide_text(&window);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
