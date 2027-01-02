@@ -6,8 +6,14 @@ mod real_sites;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+use crate::browser;
 use crate::downloads::{Core, commands};
 use crate::media;
+
+/// If Chrome started Grab to pass it a message, does that instead of opening.
+pub fn run_as_chrome_host() -> bool {
+    browser::run_host(&context().config().identifier)
+}
 
 /// Opens the main window and returns when the app closes.
 pub fn run() -> tauri::Result<()> {
@@ -33,7 +39,16 @@ pub fn run() -> tauri::Result<()> {
             let video = media::helper(helpers, &data.join("video-temp"));
             let core = Core::new(program, folder, &data.join("grab.db"), video)
                 .map_err(|_| "could not start the downloads")?;
-            app.manage(core);
+            app.manage(core.clone());
+            let handle = app.handle().clone();
+            let show = move || {
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            };
+            let bridge = browser::start(core, data, &app.config().identifier, show)?;
+            app.manage(bridge);
             if let Some(window) = app.get_webview_window("main") {
                 caption::hide_text(&window);
             }
@@ -55,6 +70,11 @@ pub fn run() -> tauri::Result<()> {
             commands::open_download,
             commands::rename_download,
             commands::close_app,
+            browser::chrome_status,
+            browser::connect_chrome,
+            browser::disconnect_chrome,
+            browser::extension_folder,
+            browser::show_extension_folder,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(true) = event {
