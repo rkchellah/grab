@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import type { Backend, Download } from "./contract";
 import { Dialog } from "./Dialog";
-import { plainButton, textBox } from "./styles";
+import { mainButton, plainButton, textBox } from "./styles";
 import { linkErrorText, toGrabError } from "./wording";
 
 // The ending starts at the last dot, unless that dot comes first.
@@ -54,7 +54,7 @@ export function RenameDialog({
           <button type="button" className={plainButton} onClick={onDismiss}>
             Cancel
           </button>
-          <button type="submit" className={plainButton} disabled={!ready}>
+          <button type="submit" className={mainButton} disabled={!ready}>
             Rename
           </button>
         </>

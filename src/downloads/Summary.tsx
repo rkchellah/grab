@@ -36,11 +36,9 @@ export function Summary({
   return (
     <div
       // With nothing to count, it shows only where the window is narrow.
-      className={`flex shrink-0 justify-between gap-4 border-line border-t bg-bg py-[5px] pr-6 pl-5 text-[13px] text-soft tabular-nums ${line ? "" : "min-[801px]:hidden"}`}
+      className={`flex shrink-0 justify-between gap-4 border-line border-t bg-bg px-5 py-[5px] text-[13px] text-soft tabular-nums ${line ? "" : "min-[801px]:hidden"}`}
     >
-      <span className="min-w-0 truncate" title={line}>
-        {line}
-      </span>
+      <span>{line}</span>
       {name && (
         <span title={folder} className="truncate min-[801px]:hidden">
           Saving to {name}
