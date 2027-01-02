@@ -47,7 +47,7 @@ export function DownloadList({
 
   return (
     <>
-      {group("Unfinished", ["running", "paused", "failed"])}
+      {group("Unfinished", ["running", "joining", "paused", "failed"])}
       {group("Queued", ["queued"], { label: "Clear queue", run: onClearQueue })}
       {group("Finished", ["finished"], {
         label: "Clear list",

@@ -14,6 +14,12 @@ const errors: Record<GrabError["kind"], GrabError> = {
   fileChanged: { kind: "fileChanged" },
   fileMissing: { kind: "fileMissing" },
   engine: { kind: "engine" },
+  videoGone: { kind: "videoGone" },
+  signInNeeded: { kind: "signInNeeded" },
+  robotCheck: { kind: "robotCheck" },
+  liveVideo: { kind: "liveVideo" },
+  noVideo: { kind: "noVideo" },
+  videoHelper: { kind: "videoHelper" },
   outOfDate: { kind: "outOfDate" },
   unknown: { kind: "unknown" },
 };
@@ -26,6 +32,7 @@ const download = (canResume: boolean): Download => ({
   receivedBytes: 5,
   canResume,
   pieces: null,
+  video: null,
   state: { status: "queued" },
 });
 
@@ -46,7 +53,11 @@ test.each(Object.values(errors))(
   (error) => {
     const sentence = failureText(download(false), error);
     expect(sentence).not.toContain("kept");
-    expect(sentence).toContain("starts again from zero");
+    // About the video itself, so there is nothing to say about resuming.
+    const final = ["videoGone", "signInNeeded", "liveVideo", "noVideo"];
+    expect(sentence.includes("starts again from zero")).toBe(
+      !final.includes(error.kind),
+    );
   },
 );
 

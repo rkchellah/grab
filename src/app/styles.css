@@ -75,3 +75,53 @@
     outline-offset: 2px;
   }
 }
+
+/* A wave along the parts of a bar, ten parts long. No inline styles: the
+   content security policy is strict. */
+@keyframes sweep {
+  10%,
+  22% {
+    background-color: var(--accent);
+  }
+  34% {
+    background-color: var(--piece);
+  }
+}
+.sweep i {
+  animation: sweep 1.8s linear infinite;
+}
+.sweep i:nth-child(10n + 2) {
+  animation-delay: 0.18s;
+}
+.sweep i:nth-child(10n + 3) {
+  animation-delay: 0.36s;
+}
+.sweep i:nth-child(10n + 4) {
+  animation-delay: 0.54s;
+}
+.sweep i:nth-child(10n + 5) {
+  animation-delay: 0.72s;
+}
+.sweep i:nth-child(10n + 6) {
+  animation-delay: 0.9s;
+}
+.sweep i:nth-child(10n + 7) {
+  animation-delay: 1.08s;
+}
+.sweep i:nth-child(10n + 8) {
+  animation-delay: 1.26s;
+}
+.sweep i:nth-child(10n + 9) {
+  animation-delay: 1.44s;
+}
+.sweep i:nth-child(10n) {
+  animation-delay: 1.62s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sweep i {
+    animation: none;
+  }
+  .sweep i:nth-child(-n + 12) {
+    background-color: var(--accent);
+  }
+}

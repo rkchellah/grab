@@ -26,7 +26,7 @@ describe("the real backend", () => {
     await backend.getSaveFolder();
     await backend.chooseSaveFolder();
     await backend.checkLink("http://example.com/a");
-    await backend.addDownload("c1");
+    await backend.addDownload("c1", "sound");
     await backend.pauseDownload("d1");
     await backend.resumeDownload("d2");
     await backend.removeDownload("d3");
@@ -40,7 +40,7 @@ describe("the real backend", () => {
       ["get_save_folder", undefined],
       ["choose_save_folder", undefined],
       ["check_link", { link: "http://example.com/a" }],
-      ["add_download", { checkId: "c1" }],
+      ["add_download", { checkId: "c1", choice: "sound" }],
       ["pause_download", { id: "d1" }],
       ["resume_download", { id: "d2" }],
       ["remove_download", { id: "d3" }],

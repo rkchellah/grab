@@ -25,3 +25,16 @@ export function Pieces({
     </span>
   );
 }
+
+/** The bar while there is nothing to count: a wave along the parts. */
+export function Sweep() {
+  return (
+    <div className="sweep flex h-3 gap-px" aria-hidden="true">
+      {PARTS.map((part) => (
+        <i key={part} className="flex-1 bg-piece" />
+      ))}
+    </div>
+  );
+}
+
+const PARTS = Array.from({ length: 60 }, (_, i) => i);

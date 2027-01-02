@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::GrabError;
+use super::{Choice, Found, GrabError};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,7 +14,16 @@ pub struct Download {
     pub received_bytes: u64,
     pub can_resume: bool,
     pub pieces: Option<Vec<bool>>,
+    /// `None` for an ordinary file.
+    pub video: Option<Chosen>,
     pub state: DownloadState,
+}
+
+/// What was chosen from a video page.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Chosen {
+    pub choice: Choice,
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -25,10 +34,20 @@ pub struct Download {
 )]
 pub enum DownloadState {
     Queued,
-    Running { bytes_per_second: u64 },
-    Paused { reason: PauseReason },
-    Failed { error: GrabError },
-    Finished { finished_at: u64 },
+    Running {
+        bytes_per_second: u64,
+    },
+    Paused {
+        reason: PauseReason,
+    },
+    Failed {
+        error: GrabError,
+    },
+    Finished {
+        finished_at: u64,
+    },
+    /// A video's picture and sound are being put together. Saved as running.
+    Joining,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -47,6 +66,7 @@ pub struct LinkCheck {
     pub host: String,
     pub total_bytes: Option<u64>,
     pub can_resume: bool,
+    pub video: Option<Found>,
 }
 
 #[derive(Debug, Clone, Serialize)]

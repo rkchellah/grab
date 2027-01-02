@@ -1,8 +1,12 @@
 //! Window, navigation and start-up.
 
+#[cfg(test)]
+mod real_sites;
+
 use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::downloads::{Core, commands};
+use crate::media;
 
 /// Opens the main window and returns when the app closes.
 pub fn run() -> tauri::Result<()> {
@@ -18,11 +22,13 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
+            let helpers = program.parent().ok_or("the program has no folder")?;
             let folder = app.path().download_dir()?;
             let data = app.path().app_local_data_dir()?;
             // If this fails, opening the database fails and says so.
             let _ = std::fs::create_dir_all(&data);
-            let core = Core::new(program, folder, &data.join("grab.db"))
+            let video = media::helper(helpers, &data.join("video-temp"));
+            let core = Core::new(program, folder, &data.join("grab.db"), video)
                 .map_err(|_| "could not start the downloads")?;
             app.manage(core);
             Ok(())

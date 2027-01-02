@@ -32,6 +32,16 @@ pub fn all(done: bool) -> Vec<bool> {
     vec![done; 60]
 }
 
+/// The 60 parts filled from the left, for a download that does not say which
+/// of its parts have arrived.
+pub fn filled(received: u64, total: u64) -> Vec<bool> {
+    let whole = all(false).len() as u128;
+    let reached = u128::from(received) * whole;
+    (1..=whole)
+        .map(|part| total > 0 && part * u128::from(total) <= reached)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::parts;

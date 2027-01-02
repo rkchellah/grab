@@ -79,6 +79,7 @@ describe("add dialog", () => {
               host: "example.org",
               totalBytes: null,
               canResume: true,
+              video: null,
             }),
           ),
         ),
@@ -104,6 +105,7 @@ describe("add dialog", () => {
         host: "example.org",
         totalBytes: 1024,
         canResume: true,
+        video: null,
       }),
       addDownload: () => Promise.reject({ kind: "outOfDate" }),
     });
@@ -138,6 +140,7 @@ describe("the link in the box", () => {
     host: "example.org",
     totalBytes: 1024,
     canResume: true,
+    video: null,
   });
 
   test("is the one checked when the folder picker closes", async () => {

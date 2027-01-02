@@ -1,6 +1,14 @@
 // Stands in for the Rust side in tests and in `npm run dev` in a browser. The
 // scene picks what it holds: running, failed and so on.
-import type { Backend, Download, GrabError, Update } from "./contract";
+import type {
+  Backend,
+  Choice,
+  Download,
+  GrabError,
+  LinkCheck,
+  Update,
+  VideoCheck,
+} from "./contract";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -34,6 +42,7 @@ type File = {
   speed: number;
   connections: number;
   canResume: boolean;
+  video: Download["video"];
 };
 
 // Marked as pure, so that a build which never uses the fake can drop its files.
@@ -51,6 +60,7 @@ const file = (
   speed: 4.2 * MB,
   connections: 1,
   canResume: true,
+  video: null,
   ...rest,
 });
 
@@ -80,6 +90,79 @@ const LONG = file(
   920 * MB,
 );
 
+// Made-up videos. The engine fills a video's parts from the left.
+/* @__NO_SIDE_EFFECTS__ */
+const video = (
+  name: string,
+  host: string,
+  size: number | null,
+  height: number | null,
+  rest: Partial<File> = {},
+) =>
+  file(name, host, size, {
+    video: { choice: height === null ? "sound" : "best", height },
+    ...rest,
+  });
+
+const BREAD = video(
+  "Baking flat bread on a clay stove.mp4",
+  "videos.example.com",
+  240 * MB,
+  1080,
+  { done: 0.42, speed: 5.4 * MB },
+);
+const GARDEN = video(
+  "A year in a small vegetable garden.mp4",
+  "clips.example.net",
+  512 * MB,
+  720,
+  { done: 0.68, speed: 3.9 * MB },
+);
+const BIRDS = video(
+  "Morning birds by the lake.m4a",
+  "media.example.org",
+  14 * MB,
+  null,
+  { done: 0.55, speed: 1.2 * MB },
+);
+
+const LONG_TITLE = `How we rebuilt the old wooden footbridge over the river, part by part, ${"with notes on the timber we chose and the tools that worked, ".repeat(8)}and a list of materials`;
+
+const joining = (source: File) => make(source, { status: "joining" }, 1);
+
+/** What looking up a video page finds. The path picks the case. */
+function lookUp(url: URL): { source: File; video: VideoCheck } {
+  const has = (part: string) => url.pathname.includes(part);
+  const size = (bytes: number) => (has("unknown") ? null : bytes);
+  const choices: VideoCheck["choices"] = [
+    { choice: "best", height: 1080, totalBytes: size(240 * MB) },
+    { choice: "small", height: 480, totalBytes: size(80 * MB) },
+    { choice: "sound", height: null, totalBytes: size(6 * MB) },
+  ];
+  const title = has("long") ? LONG_TITLE : BREAD.name.slice(0, -".mp4".length);
+  return {
+    source: { ...BREAD, done: 0, name: `${title.slice(0, 100)}.mp4` },
+    video: {
+      title,
+      seconds: 754,
+      inPlaylist: url.searchParams.has("list"),
+      choices: has("one")
+        ? choices.filter((o) => o.choice !== "small")
+        : choices,
+    },
+  };
+}
+
+// A last part of the path that makes the lookup fail.
+const VIDEO_ERRORS: Record<string, Exclude<GrabError["kind"], "diskFull">> = {
+  private: "videoGone",
+  signin: "signInNeeded",
+  robot: "robotCheck",
+  live: "liveVideo",
+  novideo: "noVideo",
+  helper: "videoHelper",
+};
+
 let nextId = 0;
 
 function make(source: File, state: Download["state"], done?: number): Download {
@@ -93,6 +176,7 @@ function make(source: File, state: Download["state"], done?: number): Download {
       source.size === null ? 84.2 * MB : Math.ceil(source.size * share),
     canResume: source.canResume,
     pieces: source.size === null ? null : pieces(share, source.connections),
+    video: source.video,
     state,
   };
 }
@@ -140,6 +224,22 @@ const togetherList = () => [
 ];
 
 const SCENES: Record<string, () => Download[]> = {
+  videos: () => [
+    running(BREAD),
+    running({ ...GARDEN, size: null }),
+    joining({ ...GARDEN, name: "Five knots worth knowing.mp4" }),
+    running(BIRDS),
+  ],
+  videopaused: () => [paused(BREAD, "user"), paused(GARDEN, "appClosed")],
+  videofailed: () => [
+    failed(BREAD, 0.42, { kind: "network" }),
+    failed(GARDEN, 0, { kind: "robotCheck" }),
+    failed({ ...BIRDS, canResume: false }, 0, { kind: "videoGone" }),
+  ],
+  videofinished: () => [
+    make(BREAD, finishedAt(0, 14, 32)),
+    make(BIRDS, finishedAt(0, 11, 5)),
+  ],
   empty: () => [],
   running: runningList,
   paused: () => [paused(PHOTOS, "user"), paused(SETUP, "appClosed")],
@@ -174,6 +274,7 @@ export function createFakeBackend(scene = "together"): FakeBackend {
   let removed: Download[] = [];
   let folder = "C:\\Users\\You\\Downloads";
   let checked: Download | null = null;
+  let offered: VideoCheck | null = null;
 
   const publish = () => listener({ type: "list", downloads: [...downloads] });
 
@@ -223,27 +324,51 @@ export function createFakeBackend(scene = "together"): FakeBackend {
       // Never answers, so the checking state can be looked at.
       if (url.pathname.includes("slow")) return new Promise(() => {});
 
-      const source = url.pathname.includes("field-recordings")
+      let source = url.pathname.includes("field-recordings")
         ? NORESUME
         : url.pathname.includes("annual-report")
           ? REPORT
           : PHOTOS;
+      let found: LinkCheck["video"] = null;
+      if (/^(videos|clips)\./.test(url.host)) {
+        const error = VIDEO_ERRORS[url.pathname.split("/").pop() ?? ""];
+        if (error) return reject(error);
+        ({ source, video: found } = lookUp(url));
+      }
       const taken = source === REPORT;
       const name = taken ? "annual-report-2026.1.pdf" : source.name;
       checked = queued({ ...source, name, host: url.host });
+      offered = found;
       return Promise.resolve({
         checkId: checked.id,
         name,
         takenName: taken ? source.name : null,
         host: url.host,
-        totalBytes: source.size,
+        totalBytes: found
+          ? (found.choices[0]?.totalBytes ?? null)
+          : source.size,
         canResume: source.canResume,
+        video: found,
       });
     },
 
-    addDownload(checkId) {
+    addDownload(checkId, choice: Choice | null) {
       if (checked?.id !== checkId) return reject("outOfDate");
-      downloads = [...downloads, checked];
+      const option = offered?.choices.find((o) => o.choice === choice);
+      downloads = [
+        ...downloads,
+        option
+          ? {
+              ...checked,
+              name:
+                option.choice === "sound"
+                  ? checked.name.replace(/\.mp4$/, ".m4a")
+                  : checked.name,
+              totalBytes: option.totalBytes,
+              video: { choice: option.choice, height: option.height },
+            }
+          : checked,
+      ];
       checked = null;
       publish();
       return Promise.resolve();

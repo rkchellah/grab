@@ -1,4 +1,5 @@
-//! The download list, and ordinary files downloaded through aria2.
+//! The download list, and ordinary files downloaded through aria2. Videos are
+//! fetched by a [`VideoHelper`], which `media` provides.
 
 mod aria2;
 pub mod commands;
@@ -13,22 +14,36 @@ mod pieces;
 mod store;
 #[cfg(test)]
 mod tests;
+mod video;
 
+use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 
 use reqwest::Client;
 use tokio::sync::{mpsc, oneshot};
 
 pub use error::GrabError;
+use link::{Facts, Target};
 use manager::{Manager, Message, Sink};
 use model::{Cleared, LinkCheck};
+#[cfg(test)]
+pub use model::{Download, DownloadState, Update};
 use store::Store;
+pub use video::{
+    Boxed, Choice, Found, Offer, Progress as VideoProgress, Request, Shared, VideoHelper,
+};
 
 /// The way in to the downloads. Cheap to clone.
 #[derive(Clone)]
 pub struct Core {
     outbox: mpsc::Sender<Message>,
     client: Client,
+    video: Arc<dyn VideoHelper>,
+    /// Dropped by the next check, which is how it stops the one before.
+    checking: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
 
 impl Core {
@@ -38,12 +53,19 @@ impl Core {
     ///
     /// If the database cannot be opened it is left alone, and every request
     /// fails, so that the screens say the list cannot be loaded.
-    pub fn new(program: PathBuf, folder: PathBuf, database: &Path) -> Result<Core, GrabError> {
+    pub fn new(
+        program: PathBuf,
+        folder: PathBuf,
+        database: &Path,
+        video: Arc<dyn VideoHelper>,
+    ) -> Result<Core, GrabError> {
         let client = link::client()?;
         let (outbox, inbox) = mpsc::channel(64);
         let weak = outbox.downgrade();
-        let manager = Store::open(database)
-            .and_then(|store| Manager::new(inbox, weak, client.clone(), program, folder, store));
+        let manager = Store::open(database).and_then(|store| {
+            let helper = video.clone();
+            Manager::new(inbox, weak, client.clone(), program, folder, store, helper)
+        });
         match manager {
             Ok(manager) => {
                 tauri::async_runtime::spawn(manager.run());
@@ -51,7 +73,12 @@ impl Core {
             // The inbox is dropped here, which is what makes requests fail.
             Err(error) => eprintln!("could not open the download list: {error}"),
         }
-        Ok(Core { outbox, client })
+        Ok(Core {
+            outbox,
+            client,
+            video,
+            checking: Arc::default(),
+        })
     }
 
     async fn ask<T>(
@@ -67,7 +94,7 @@ impl Core {
         answer.await.map_err(gone)?
     }
 
-    async fn watch(&self, sink: Sink) -> Result<(), GrabError> {
+    pub(crate) async fn watch(&self, sink: Sink) -> Result<(), GrabError> {
         self.ask(|reply| Message::Watch(sink, reply)).await
     }
 
@@ -79,26 +106,71 @@ impl Core {
         self.ask(|reply| Message::SetFolder(folder, reply)).await
     }
 
-    async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
-        let facts = link::check(&self.client, &link).await?;
+    /// A new check stops the one before it, whose screen no longer wants it.
+    pub(crate) async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
+        let (newest, mut replaced) = oneshot::channel();
+        *self.checking.lock().unwrap_or_else(PoisonError::into_inner) = Some(newest);
+
+        let mut look = Box::pin(self.look(link.trim()));
+        let (facts, video) = poll_fn(|context| {
+            if Pin::new(&mut replaced).poll(context).is_ready() {
+                return Poll::Ready(Err(GrabError::OutOfDate));
+            }
+            look.as_mut().poll(context)
+        })
+        .await?;
         let link = link.trim().to_string();
-        self.ask(|reply| Message::Checked(link, Box::new(facts), reply))
+        self.ask(|reply| Message::Checked(link, Box::new(facts), video, reply))
             .await
     }
 
-    async fn add(&self, check: String) -> Result<(), GrabError> {
-        self.ask(|reply| Message::Add(check, reply)).await
+    /// The facts of a link: a file's own, or a video page's.
+    async fn look(&self, link: &str) -> Result<(Facts, Option<Found>), GrabError> {
+        let host = link::parse(link)?
+            .host_str()
+            .unwrap_or_default()
+            .to_string();
+        // A page looked up a few minutes ago is not asked for again.
+        let found = match self.video.remembered(link) {
+            Some(found) => found,
+            None => match link::check_new(&self.client, link).await? {
+                Target::File(facts) => return Ok((*facts, None)),
+                Target::Page { refused } => {
+                    match self.video.clone().look_up(link.to_string()).await {
+                        // The site's own refusal says more than "no video".
+                        Err(GrabError::NoVideo) => {
+                            return Err(refused.unwrap_or(GrabError::NoVideo));
+                        }
+                        found => found?,
+                    }
+                }
+            },
+        };
+        let best = found.choices.first().ok_or(GrabError::NoVideo)?;
+        let facts = Facts {
+            name: name::from_title(&found.title, best.choice.ending()),
+            host,
+            total: best.total_bytes,
+            can_resume: true,
+            etag: None,
+            modified: None,
+        };
+        Ok((facts, Some(found)))
     }
 
-    async fn pause(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn add(&self, check: String, choice: Option<Choice>) -> Result<(), GrabError> {
+        self.ask(|reply| Message::Add(check, choice, reply)).await
+    }
+
+    pub(crate) async fn pause(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Pause(id, reply)).await
     }
 
-    async fn resume(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn resume(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Resume(id, reply)).await
     }
 
-    async fn remove(&self, id: String) -> Result<(), GrabError> {
+    pub(crate) async fn remove(&self, id: String) -> Result<(), GrabError> {
         self.ask(|reply| Message::Remove(id, reply)).await
     }
 
@@ -132,10 +204,4 @@ impl Core {
     pub async fn shutdown(&self) {
         let _ = self.ask(Message::Shutdown).await;
     }
-}
-
-fn random_hex(bytes: usize) -> Result<String, GrabError> {
-    let mut random = vec![0; bytes];
-    getrandom::fill(&mut random).map_err(|_| GrabError::Unknown)?;
-    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }

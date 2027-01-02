@@ -3,8 +3,9 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Client;
@@ -14,10 +15,13 @@ use tokio::time::{sleep, timeout};
 use super::aria2::{Aria2, Status};
 use super::link::{self, Facts};
 use super::model::{
-    AtRisk, Cleared, Download, DownloadState, LinkCheck, PauseReason, Progress, Update,
+    AtRisk, Chosen, Cleared, Download, DownloadState, LinkCheck, PauseReason, Progress, Update,
 };
 use super::store::{Record, Store};
-use super::{GrabError, control, finish, name, pieces, random_hex};
+use super::{
+    Choice, Found, GrabError, Request, Shared, VideoHelper, control, finish, name, pieces,
+};
+use crate::shared::random_hex;
 
 /// How often aria2 is asked for progress.
 const TICK: Duration = Duration::from_millis(500);
@@ -37,8 +41,8 @@ pub enum Message {
     Watch(Sink, Reply<()>),
     Folder(Reply<PathBuf>),
     SetFolder(PathBuf, Reply<()>),
-    Checked(String, Box<Facts>, Reply<LinkCheck>),
-    Add(String, Reply<()>),
+    Checked(String, Box<Facts>, Option<Found>, Reply<LinkCheck>),
+    Add(String, Option<Choice>, Reply<()>),
     Pause(String, Reply<()>),
     Resume(String, Reply<()>),
     ResumeChecked(String, Result<Box<Facts>, GrabError>),
@@ -62,6 +66,27 @@ struct Check {
     link: String,
     facts: Facts,
     folder: PathBuf,
+    video: Option<Found>,
+}
+
+/// A video being fetched. Dropping it stops the helper's programs.
+struct Task {
+    handle: tauri::async_runtime::JoinHandle<()>,
+    progress: Shared,
+}
+
+impl Task {
+    /// Returns once the programs are gone and no longer writing.
+    async fn stop(mut self) {
+        self.handle.abort();
+        let _ = (&mut self.handle).await;
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
 }
 
 struct Job {
@@ -92,6 +117,9 @@ struct Job {
     recheck: bool,
     /// Removed by "Clear queue" and waiting for Undo to run out.
     cleared: bool,
+    /// Set for a video. `temporary` is then a folder.
+    video: Option<Chosen>,
+    task: Option<Task>,
     /// What the database holds.
     saved: Option<Record>,
 }
@@ -108,15 +136,16 @@ impl Job {
             facts: self.facts.clone(),
             received: self.received,
             // The speed is not saved. Left in, it would make every tick look
-            // like a change worth writing.
+            // like a change worth writing (BUG-0003).
             state: match self.state {
-                DownloadState::Running { .. } => DownloadState::Running {
+                DownloadState::Running { .. } | DownloadState::Joining => DownloadState::Running {
                     bytes_per_second: 0,
                 },
                 ref state => state.clone(),
             },
             start_over: self.start_over,
             downloaded: self.downloaded,
+            video: self.video,
         }
     }
 
@@ -140,14 +169,20 @@ impl Job {
             checking: false,
             recheck: true,
             cleared: false,
+            video: record.video,
+            task: None,
         };
         match restored.state {
             DownloadState::Finished { .. } => {
                 restored.pieces = Some(pieces::all(true));
                 // Left only if Grab died while naming the file. The part is
                 // then a second name for the finished file.
-                let _ = fs::remove_file(restored.part());
-                restored.remove_control_files();
+                if restored.video.is_some() {
+                    let _ = fs::remove_dir_all(restored.part());
+                } else {
+                    let _ = fs::remove_file(restored.part());
+                    restored.remove_control_files();
+                }
                 return restored;
             }
             DownloadState::Failed { .. } => {}
@@ -161,10 +196,12 @@ impl Job {
             let _ = fs::remove_file(restored.part());
             restored.remove_control_files();
             restored.received = 0;
-        } else if !restored.part().is_file() {
+        } else if !restored.has_part() {
             restored.received = 0;
         } else if restored.downloaded {
             restored.pieces = Some(pieces::all(true));
+        } else if restored.video.is_some() {
+            restored.pieces = restored.filled();
         } else {
             let total = restored.facts.total;
             restored.pieces =
@@ -175,6 +212,27 @@ impl Job {
 
     fn part(&self) -> PathBuf {
         self.folder.join(&self.temporary)
+    }
+
+    fn has_part(&self) -> bool {
+        match self.video {
+            Some(_) => self.part().is_dir(),
+            None => self.part().is_file(),
+        }
+    }
+
+    /// The file that gets the name: the part, or the video inside its folder.
+    fn content(&self) -> PathBuf {
+        match self.video {
+            Some(video) => self.part().join(video.choice.file_name()),
+            None => self.part(),
+        }
+    }
+
+    fn filled(&self) -> Option<Vec<bool>> {
+        self.facts
+            .total
+            .map(|total| pieces::filled(self.received, total))
     }
 
     fn control_file(&self) -> PathBuf {
@@ -205,6 +263,7 @@ impl Job {
             received_bytes: self.received,
             can_resume: self.facts.can_resume,
             pieces: self.pieces.clone(),
+            video: self.video,
             state: self.state.clone(),
         }
     }
@@ -218,6 +277,7 @@ pub struct Manager {
     program: PathBuf,
     folder: PathBuf,
     engine: Option<Aria2>,
+    helper: Arc<dyn VideoHelper>,
     sink: Option<Sink>,
     jobs: Vec<Job>,
     checks: VecDeque<Check>,
@@ -234,6 +294,7 @@ impl Manager {
         program: PathBuf,
         folder: PathBuf,
         store: Store,
+        helper: Arc<dyn VideoHelper>,
     ) -> rusqlite::Result<Manager> {
         let folder = store.save_folder()?.map_or(folder, PathBuf::from);
         let jobs = store.load()?.into_iter().map(Job::restore).collect();
@@ -244,6 +305,7 @@ impl Manager {
             program,
             folder,
             engine: None,
+            helper,
             sink: None,
             jobs,
             checks: VecDeque::new(),
@@ -259,9 +321,15 @@ impl Manager {
     fn persist(&mut self, bytes_too: bool) {
         for job in &mut self.jobs {
             let mut record = job.record();
-            let running = matches!(job.state, DownloadState::Running { .. });
-            if let (false, true, Some(saved)) = (bytes_too, running, &job.saved) {
+            let moving = matches!(
+                job.state,
+                DownloadState::Running { .. } | DownloadState::Joining
+            );
+            if let (false, true, Some(saved)) = (bytes_too, moving, &job.saved) {
                 record.received = saved.received;
+                // A video's size is an estimate that changes on each tick,
+                // which would write the row every time (BUG-0009).
+                record.facts.total = saved.facts.total;
             }
             if job.saved.as_ref() == Some(&record) {
                 continue;
@@ -341,11 +409,11 @@ impl Manager {
                     Err(GrabError::CannotWrite)
                 });
             }
-            Message::Checked(link, facts, reply) => {
-                let _ = reply.send(self.store_check(link, *facts));
+            Message::Checked(link, facts, video, reply) => {
+                let _ = reply.send(self.store_check(link, *facts, video));
             }
-            Message::Add(check, reply) => {
-                let _ = reply.send(self.add(&check).await);
+            Message::Add(check, choice, reply) => {
+                let _ = reply.send(self.add(&check, choice).await);
             }
             Message::Pause(id, reply) => {
                 let _ = reply.send(self.pause(&id).await);
@@ -425,16 +493,22 @@ impl Manager {
             .ok_or(GrabError::CannotWrite)
     }
 
-    fn store_check(&mut self, link: String, facts: Facts) -> Result<LinkCheck, GrabError> {
+    fn store_check(
+        &mut self,
+        link: String,
+        facts: Facts,
+        video: Option<Found>,
+    ) -> Result<LinkCheck, GrabError> {
         let folder = self.folder.clone();
         let name = self.free_name(&folder, &facts.name)?;
         let check = LinkCheck {
-            check_id: random_hex(16)?,
+            check_id: new_name(16)?,
             taken_name: (name != facts.name).then(|| facts.name.clone()),
             name,
             host: facts.host.clone(),
             total_bytes: facts.total,
             can_resume: facts.can_resume,
+            video: video.clone(),
         };
         if self.checks.len() == CHECKS {
             self.checks.pop_front();
@@ -444,31 +518,47 @@ impl Manager {
             link,
             facts,
             folder,
+            video,
         });
         Ok(check)
     }
 
-    async fn add(&mut self, check_id: &str) -> Result<(), GrabError> {
+    async fn add(&mut self, check_id: &str, choice: Option<Choice>) -> Result<(), GrabError> {
         let check = self
             .checks
             .iter()
             .find(|check| check.id == check_id)
             .ok_or(GrabError::OutOfDate)?;
-        let (link, facts, folder) = (
+        let (link, mut facts, folder) = (
             check.link.clone(),
             check.facts.clone(),
             check.folder.clone(),
         );
+        // A video needs one of the choices it offered, and a file takes none.
+        let video = match (&check.video, choice) {
+            (None, None) => None,
+            (Some(found), Some(choice)) => {
+                let offer = found.choices.iter().find(|offer| offer.choice == choice);
+                let offer = offer.ok_or(GrabError::OutOfDate)?;
+                facts.name = name::from_title(&found.title, choice.ending());
+                facts.total = offer.total_bytes;
+                Some(Chosen {
+                    choice,
+                    height: offer.height,
+                })
+            }
+            _ => return Err(GrabError::OutOfDate),
+        };
         if !folder.is_dir() {
             return Err(GrabError::CannotWrite);
         }
 
         let last = self.jobs.iter().map(|job| job.position).max();
         let job = Job {
-            id: random_hex(16)?,
+            id: new_name(16)?,
             position: last.unwrap_or(0) + 1,
             name: self.free_name(&folder, &facts.name)?,
-            temporary: format!(".grab-{}.part", random_hex(8)?),
+            temporary: format!(".grab-{}.part", new_name(8)?),
             pieces: facts.total.map(|_| pieces::all(false)),
             link,
             facts,
@@ -481,6 +571,8 @@ impl Manager {
             checking: false,
             recheck: false,
             cleared: false,
+            video,
+            task: None,
             saved: None,
         };
         // Saved before aria2 makes a file, so that a crash cannot leave one
@@ -505,6 +597,9 @@ impl Manager {
 
     /// Hands a job to aria2 and marks it as running.
     async fn start(&mut self, index: usize) -> Result<(), GrabError> {
+        if let Some(video) = self.jobs[index].video {
+            return self.start_video(index, video.choice);
+        }
         let engine_id = self.begin_at(index).await?;
         let job = &mut self.jobs[index];
         job.engine_id = Some(engine_id);
@@ -514,12 +609,50 @@ impl Manager {
         Ok(())
     }
 
+    /// Starts the helper in the download's own folder, which it may already
+    /// have filled in part.
+    fn start_video(&mut self, index: usize, choice: Choice) -> Result<(), GrabError> {
+        let job = &mut self.jobs[index];
+        let folder = job.part();
+        // Never makes the save folder, which may be on an unplugged drive.
+        if !folder.is_dir() && fs::create_dir(&folder).is_err() {
+            return Err(GrabError::CannotWrite);
+        }
+        let progress = Shared::default();
+        let request = Request {
+            link: job.link.clone(),
+            choice,
+            folder,
+        };
+        let work = self.helper.clone().download(request, progress.clone());
+        let ended = progress.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            let result = work.await;
+            ended.lock().ended = Some(result);
+        });
+        job.task = Some(Task { handle, progress });
+        job.state = DownloadState::Running {
+            bytes_per_second: 0,
+        };
+        Ok(())
+    }
+
+    async fn stop_video(&mut self, index: usize) {
+        if let Some(task) = self.jobs[index].task.take() {
+            task.stop().await;
+        }
+    }
+
     /// Downloads that have a slot.
     fn active(&self) -> usize {
         self.jobs
             .iter()
             .filter(|job| {
-                !job.cleared && (job.checking || matches!(job.state, DownloadState::Running { .. }))
+                let busy = matches!(
+                    job.state,
+                    DownloadState::Running { .. } | DownloadState::Joining
+                );
+                !job.cleared && (job.checking || busy)
             })
             .count()
     }
@@ -534,7 +667,8 @@ impl Manager {
             let Some(index) = next else { break };
             changed = true;
             let job = &mut self.jobs[index];
-            if job.recheck {
+            // A video is looked up again by its helper.
+            if job.recheck && job.video.is_none() {
                 job.checking = true;
                 let (id, link) = (job.id.clone(), job.link.clone());
                 self.ask_server(link, move |facts| {
@@ -633,6 +767,14 @@ impl Manager {
         if !running || !job.facts.can_resume {
             return Err(GrabError::OutOfDate);
         }
+        if job.video.is_some() {
+            self.stop_video(index).await;
+            self.jobs[index].state = DownloadState::Paused {
+                reason: PauseReason::User,
+            };
+            self.send_list();
+            return Ok(());
+        }
         let engine_id = job.engine_id.clone().ok_or(GrabError::OutOfDate)?;
         let engine = self.engine.as_ref().ok_or(GrabError::Engine)?;
         if !engine.pause(&engine_id).await? {
@@ -662,7 +804,7 @@ impl Manager {
             return Err(GrabError::OutOfDate);
         }
         // Nothing is left to download, so do not ask the server or start over.
-        if job.downloaded && job.part().is_file() {
+        if job.downloaded && job.content().is_file() {
             self.name_file(index);
             self.send_list();
             return Ok(());
@@ -697,10 +839,12 @@ impl Manager {
         if self.jobs[index].state != DownloadState::Queued {
             return;
         }
+        // Also for a cleared one, or Undo would bring back a download that
+        // waits for ever (BUG-0005).
         self.jobs[index].checking = false;
         // A cleared download starts nothing. Nor does one that Undo brought
-        // back after its slot had gone to another: it waits. Either way the
-        // server is asked again when its turn comes.
+        // back after its slot had gone to another: it waits (BUG-0004). Either
+        // way the server is asked again when its turn comes.
         if self.jobs[index].cleared || self.active() >= SLOTS {
             self.send_list();
             return;
@@ -794,6 +938,7 @@ impl Manager {
         if let (Some(engine), Some(engine_id)) = (&self.engine, self.jobs[index].engine_id.take()) {
             engine.forget(&engine_id).await;
         }
+        self.stop_video(index).await;
         if let Err(error) = discard(&self.jobs[index]).await {
             self.jobs[index].state = DownloadState::Failed {
                 error: error.clone(),
@@ -842,6 +987,10 @@ impl Manager {
 
     async fn shutdown(&mut self) {
         self.finish_clearing().await;
+        // Saved as running, so offered again as paused.
+        for index in 0..self.jobs.len() {
+            self.stop_video(index).await;
+        }
         // aria2 takes seconds to leave and keeps downloading until it does, so
         // stop each download first. One that has just ended gets its name.
         for index in 0..self.jobs.len() {
@@ -894,7 +1043,17 @@ impl Manager {
         }
     }
 
+    /// One progress update for everything that is running.
     async fn poll(&mut self) {
+        let mut items = Vec::new();
+        self.poll_aria2(&mut items).await;
+        self.poll_videos(&mut items);
+        if !items.is_empty() {
+            self.emit(Update::Progress { items });
+        }
+    }
+
+    async fn poll_aria2(&mut self, items: &mut Vec<Progress>) {
         let running: Vec<(String, String)> = self
             .jobs
             .iter()
@@ -915,7 +1074,6 @@ impl Manager {
         };
 
         let mut changed = false;
-        let mut items = Vec::new();
         for ((id, _), status) in running.iter().zip(statuses) {
             let Ok(index) = self.index(id) else { continue };
             let Some(status) = status else {
@@ -948,9 +1106,63 @@ impl Manager {
         if changed {
             self.send_list();
         }
-        if !items.is_empty() {
-            self.emit(Update::Progress { items });
+    }
+
+    fn poll_videos(&mut self, items: &mut Vec<Progress>) {
+        let mut changed = false;
+        for index in 0..self.jobs.len() {
+            let job = &mut self.jobs[index];
+            let Some(task) = &job.task else { continue };
+            let (speed, joining, ended) = {
+                let mut progress = task.progress.lock();
+                if std::mem::take(&mut progress.started_over) {
+                    job.received = 0;
+                }
+                job.received = job.received.max(progress.received);
+                job.facts.total = progress.total.or(job.facts.total);
+                (progress.speed, progress.joining, progress.ended.clone())
+            };
+            job.pieces = job.filled();
+            match ended {
+                Some(result) => {
+                    job.task = None;
+                    changed = true;
+                    match result {
+                        Ok(()) => self.name_file(index),
+                        Err(error) => self.video_failed(index, error),
+                    }
+                }
+                None if joining => {
+                    changed |= job.state != DownloadState::Joining;
+                    job.state = DownloadState::Joining;
+                }
+                None => {
+                    job.state = DownloadState::Running {
+                        bytes_per_second: speed,
+                    };
+                    items.push(Progress {
+                        id: job.id.clone(),
+                        received_bytes: job.received,
+                        total_bytes: job.facts.total,
+                        bytes_per_second: speed,
+                        pieces: job.pieces.clone(),
+                    });
+                }
+            }
         }
+        if changed {
+            self.send_list();
+        }
+    }
+
+    fn video_failed(&mut self, index: usize, mut error: GrabError) {
+        let job = &mut self.jobs[index];
+        if let GrabError::DiskFull { drive: letter, .. } = &mut error {
+            *letter = drive(&job.folder);
+        }
+        // The host only: links and titles are private.
+        eprintln!("video download from {} failed: {error:?}", job.facts.host);
+        job.state = DownloadState::Failed { error };
     }
 
     async fn complete(&mut self, index: usize) {
@@ -1051,39 +1263,59 @@ fn record(job: &mut Job, status: &Status) {
 }
 
 fn publish(job: &Job) -> Result<(String, u64), GrabError> {
-    let part = job.part();
+    let part = job.content();
     let length = fs::metadata(&part)
         .map_err(|_| GrabError::CannotWrite)?
         .len();
-    if job.facts.total.is_some_and(|total| total != length) {
+    // A video's total is the site's estimate of its parts, not of this file.
+    if job.video.is_none() && job.facts.total.is_some_and(|total| total != length) {
         return Err(GrabError::Server);
     }
     let name = finish::publish(&part, &job.folder, &job.name, &job.facts.name)
         .map_err(|_| GrabError::CannotWrite)?;
-    job.remove_control_files();
+    if job.video.is_some() {
+        let _ = fs::remove_dir_all(job.part());
+    } else {
+        job.remove_control_files();
+    }
     Ok((name, length))
 }
 
-/// Deletes the partial file and its control file. Never the finished file.
+/// Deletes the partial file and its control file, or a video's folder. Never
+/// the finished file.
 async fn discard(job: &Job) -> Result<(), GrabError> {
+    if job.video.is_some() {
+        // Only ever a `.grab-*.part` folder of Grab's own making.
+        return delete(&job.part(), |folder| fs::remove_dir_all(folder)).await;
+    }
     for path in [
         job.part(),
         job.control_file(),
         job.half_saved_control_file(),
     ] {
-        // Windows can hold a file for a moment after its program lets go.
-        for attempt in 0.. {
-            match fs::remove_file(&path) {
-                Ok(()) => break,
-                Err(error) if error.kind() == ErrorKind::NotFound => break,
-                // A folder too long for Windows never had the file.
-                Err(_) if !path.exists() => break,
-                Err(_) if attempt < 20 => sleep(Duration::from_millis(50)).await,
-                Err(_) => return Err(GrabError::CannotWrite),
-            }
+        delete(&path, |file| fs::remove_file(file)).await?;
+    }
+    Ok(())
+}
+
+async fn delete(path: &Path, remove: fn(&Path) -> io::Result<()>) -> Result<(), GrabError> {
+    // Windows can hold a file for a moment after its program lets go.
+    for attempt in 0.. {
+        match remove(path) {
+            Ok(()) => break,
+            Err(error) if error.kind() == ErrorKind::NotFound => break,
+            // A folder too long for Windows never had the file.
+            Err(_) if !path.exists() => break,
+            Err(_) if attempt < 20 => sleep(Duration::from_millis(50)).await,
+            Err(_) => return Err(GrabError::CannotWrite),
         }
     }
     Ok(())
+}
+
+/// A random name for an id or a partial file.
+fn new_name(bytes: usize) -> Result<String, GrabError> {
+    random_hex(bytes).ok_or(GrabError::Unknown)
 }
 
 /// `"C:"`, from the folder's path.

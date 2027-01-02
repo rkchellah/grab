@@ -1,4 +1,4 @@
-import type { Download } from "./contract";
+import { type Download, isActive } from "./contract";
 import { formatSpeed } from "./format";
 import { mainButton } from "./styles";
 
@@ -12,10 +12,11 @@ export function Summary({
 }) {
   let speed = 0;
   let running = 0;
-  for (const { state } of downloads) {
-    if (state.status !== "running") continue;
+  for (const download of downloads) {
+    const { state } = download;
+    if (!isActive(download)) continue;
     running++;
-    speed += state.bytesPerSecond;
+    if (state.status === "running") speed += state.bytesPerSecond;
   }
   const counts = (["paused", "failed", "queued"] as const).flatMap((status) => {
     const n = downloads.filter((d) => d.state.status === status).length;

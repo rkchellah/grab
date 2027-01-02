@@ -13,6 +13,12 @@ const ERROR_KINDS: Record<GrabError["kind"], true> = {
   fileChanged: true,
   fileMissing: true,
   engine: true,
+  videoGone: true,
+  signInNeeded: true,
+  robotCheck: true,
+  liveVideo: true,
+  noVideo: true,
+  videoHelper: true,
   outOfDate: true,
   unknown: true,
 };
@@ -39,6 +45,17 @@ function diskFull(error: Extract<GrabError, { kind: "diskFull" }>): string {
   return `Drive ${error.drive} is full. Free ${space}`;
 }
 
+// The same under the link field and on a failed row.
+const SIGN_IN =
+  "This video can only be watched after signing in. Grab cannot sign in, so it cannot download it.";
+const NO_VIDEO =
+  "Grab found no video on this page. Open the video itself, then copy its link.";
+const HELPER =
+  "The part of Grab that finds videos has stopped or is too old, so this website does not work right now.";
+const ROBOT =
+  "The website is not letting Grab in right now, because it thinks Grab is a robot. Wait a while, then";
+const LIVE = "This video is live. Grab cannot download live video.";
+
 /** Shown under the link field, and for anything else in the add dialog. */
 export function linkErrorText(error: GrabError): string {
   switch (error.kind) {
@@ -62,6 +79,18 @@ export function linkErrorText(error: GrabError): string {
       return "The file could not be found. Check the link again.";
     case "engine":
       return "The part of Grab that downloads files has stopped. Close Grab and open it again.";
+    case "videoGone":
+      return "This video is private or has been removed. Check the link, or ask the person who shared it.";
+    case "signInNeeded":
+      return SIGN_IN;
+    case "robotCheck":
+      return `${ROBOT} try again later.`;
+    case "liveVideo":
+      return `${LIVE} Try again after it has ended.`;
+    case "noVideo":
+      return NO_VIDEO;
+    case "videoHelper":
+      return HELPER;
     case "outOfDate":
     case "unknown":
       return "Something went wrong. Try again.";
@@ -92,6 +121,18 @@ function failureReason(download: Download, error: GrabError): string {
       return "The file is no longer in its folder. It may have been moved or deleted.";
     case "engine":
       return "The part of Grab that downloads files has stopped. Close Grab, open it again, then retry.";
+    case "videoGone":
+      return "This video is private or has been removed.";
+    case "signInNeeded":
+      return SIGN_IN;
+    case "robotCheck":
+      return `${ROBOT} retry later.`;
+    case "liveVideo":
+      return `${LIVE} Retry after it has ended.`;
+    case "noVideo":
+      return NO_VIDEO;
+    case "videoHelper":
+      return HELPER;
     case "outOfDate":
     case "unknown":
       return "Something went wrong. Retry.";
@@ -101,10 +142,26 @@ function failureReason(download: Download, error: GrabError): string {
 /** Shown on a failed row, with what Retry will do to the part already saved. */
 export function failureText(download: Download, error: GrabError): string {
   const reason = failureReason(download, error);
-  if (error.kind === "fileChanged") return reason;
+  // Nothing about resuming: these are about the video, not the connection.
+  const final = [
+    "fileChanged",
+    "videoGone",
+    "signInNeeded",
+    "liveVideo",
+    "noVideo",
+  ];
+  if (final.includes(error.kind)) return reason;
   if (!download.canResume)
     return `${reason} This server cannot resume, so Retry starts again from zero.`;
-  const keeps = ["network", "diskFull", "engine", "cannotWrite", "server"];
+  const keeps = [
+    "network",
+    "diskFull",
+    "engine",
+    "cannotWrite",
+    "server",
+    "robotCheck",
+    "videoHelper",
+  ];
   if (download.receivedBytes > 0 && keeps.includes(error.kind))
     return `${reason} The part you have is kept.`;
   return reason;
