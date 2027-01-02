@@ -81,6 +81,13 @@ declare const chrome: {
     query(query: {
       active: boolean;
       currentWindow: boolean;
-    }): Promise<{ url?: string }[]>;
+    }): Promise<{ id?: number; url?: string }[]>;
+  };
+  /** In the tab's main frame and an isolated world, both Chrome's defaults. */
+  scripting: {
+    executeScript(injection: {
+      target: { tabId: number };
+      func: () => unknown;
+    }): Promise<{ result?: unknown }[]>;
   };
 };

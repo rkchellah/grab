@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { plainButton } from "../../src/shared";
 import { clearTaken } from "./badge";
 import { catching } from "./catch";
+import { FileList } from "./FileList";
+import { type Found, filesOn } from "./files";
 import { ask, onWeb } from "./host";
 import { Switch } from "./Switch";
 import { SIGN_IN, sendLink, signingIn } from "./signin";
@@ -41,6 +43,7 @@ export function Popup() {
   const [on, setOn] = useState(false);
   const [signin, setSignin] = useState(false);
   const [warning, setWarning] = useState(false);
+  const [found, setFound] = useState<Found>({ files: [], more: false });
 
   // A Grab that is closed still counts: sending opens it.
   async function connect() {
@@ -54,7 +57,12 @@ export function Popup() {
     void connect();
     void chrome.tabs
       .query({ active: true, currentWindow: true })
-      .then(([tab]) => setUrl(tab?.url ?? ""));
+      .then(async ([tab]) => {
+        setUrl(tab?.url ?? "");
+        // The page is read only now, when the popup is opened.
+        if (tab?.id !== undefined && onWeb(tab.url ?? ""))
+          setFound(await filesOn(tab.id));
+      });
     void Promise.all([catching(), chrome.permissions.contains(DOWNLOADS)]).then(
       ([wanted, allowed]) => setOn(wanted && allowed),
     );
@@ -143,6 +151,9 @@ export function Popup() {
           </span>
         )}
       </header>
+      {link === "connected" && found.files.length > 0 && (
+        <FileList {...found} />
+      )}
       <div className="grid gap-2.5 px-4 pt-3 pb-4">
         {alert && (
           <p role="alert" className="text-[13px] text-bad">
@@ -164,7 +175,11 @@ export function Popup() {
             disabled={link === "checking" || !url || cannot || sending !== "no"}
             onClick={() => void send(url ?? "")}
           >
-            {sending === "done" ? "Sent to Grab" : "Send to Grab"}
+            {sending === "done"
+              ? "Sent to Grab"
+              : found.files.length > 0
+                ? "Find a video on this page"
+                : "Send to Grab"}
           </button>
         )}
         <p role="status" className="text-[13px] text-soft empty:hidden">

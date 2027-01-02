@@ -35,6 +35,7 @@ export function fakeChrome({
   items = [] as DownloadItem[],
   granted = true,
   cookies = [] as ChromeCookie[],
+  links = [] as unknown,
 } = {}) {
   const store: Record<string, unknown> = { ...stored };
   let badge = "";
@@ -113,7 +114,14 @@ export function fakeChrome({
         setBadgeBackgroundColor: vi.fn(async (_: { color: string }) => {}),
         setTitle: vi.fn(async (_: { title: string }) => {}),
       },
-      tabs: { query: vi.fn(async () => [{ url: "https://example.com/page" }]) },
+      tabs: {
+        query: vi.fn(async () => [{ id: 7, url: "https://example.com/page" }]),
+      },
+      scripting: {
+        executeScript: vi.fn(async (_: object) => [
+          { result: links as unknown },
+        ]),
+      },
     },
   };
 }
