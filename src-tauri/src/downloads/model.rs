@@ -16,6 +16,8 @@ pub struct Download {
     pub pieces: Option<Vec<bool>>,
     /// `None` for an ordinary file.
     pub video: Option<Chosen>,
+    /// A finished file that `open_download` will open.
+    pub can_open: bool,
     pub state: DownloadState,
 }
 
@@ -76,9 +78,19 @@ pub struct LinkCheck {
     rename_all_fields = "camelCase"
 )]
 pub enum Update {
-    List { downloads: Vec<Download> },
-    Progress { items: Vec<Progress> },
-    CloseBlocked { downloads: Vec<AtRisk> },
+    List {
+        downloads: Vec<Download>,
+    },
+    Progress {
+        items: Vec<Progress>,
+    },
+    CloseBlocked {
+        downloads: Vec<AtRisk>,
+    },
+    /// A link on the clipboard when the window came to the front.
+    CopiedLink {
+        link: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -190,6 +190,18 @@ impl Core {
         self.ask(|reply| Message::FileToShow(id, reply)).await
     }
 
+    async fn copied(&self, text: String) {
+        let _ = self.ask(|reply| Message::Copied(text, reply)).await;
+    }
+
+    async fn file_to_open(&self, id: String) -> Result<PathBuf, GrabError> {
+        self.ask(|reply| Message::FileToOpen(id, reply)).await
+    }
+
+    async fn rename(&self, id: String, name: String) -> Result<(), GrabError> {
+        self.ask(|reply| Message::Rename(id, name, reply)).await
+    }
+
     /// True if Grab should stay open. The screens have then been told why.
     pub async fn close_blocked(&self) -> bool {
         self.ask(Message::CloseBlocked).await.unwrap_or(false)

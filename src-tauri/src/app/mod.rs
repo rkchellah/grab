@@ -19,6 +19,8 @@ pub fn run() -> tauri::Result<()> {
                 let _ = window.set_focus();
             }
         }))
+        // No capability lets the screens use it: only Rust reads the clipboard.
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
@@ -46,9 +48,14 @@ pub fn run() -> tauri::Result<()> {
             commands::undo_clear_queue,
             commands::clear_finished,
             commands::show_in_folder,
+            commands::open_download,
+            commands::rename_download,
             commands::close_app,
         ])
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(true) = event {
+                commands::look_at_clipboard(window.app_handle());
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 // The answer takes a moment, so hold the window until then.
                 api.prevent_close();
