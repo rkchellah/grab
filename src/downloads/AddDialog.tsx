@@ -70,6 +70,7 @@ export function AddDialog({
   link: given,
   note,
   fromChrome,
+  signedIn,
   onDismiss,
 }: {
   backend: Backend;
@@ -79,6 +80,7 @@ export function AddDialog({
   note?: string;
   // Chrome sent this link: its sign-in, if it had one, is used for it.
   fromChrome?: boolean;
+  signedIn?: boolean;
   onDismiss(): void;
 }) {
   const [link, setLink] = useState(given);
@@ -129,7 +131,8 @@ export function AddDialog({
     setResult({ phase: "checking" });
     try {
       const url = value.trim();
-      const found = await (fromChrome && !retyped.current
+      const sent = fromChrome && !retyped.current;
+      const found = await (sent
         ? backend.checkLink(url, true)
         : backend.checkLink(url));
       if (mine === latest.current) setResult({ phase: "ready", check: found });
@@ -137,7 +140,11 @@ export function AddDialog({
       if (mine === latest.current)
         setResult({
           phase: "bad",
-          message: linkErrorText(toGrabError(reason), value),
+          message: linkErrorText(
+            toGrabError(reason),
+            value,
+            signedIn && !retyped.current,
+          ),
         });
     }
   }

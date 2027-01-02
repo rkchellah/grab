@@ -47,3 +47,18 @@ test("a link typed over the sent one never uses its sign-in", async () => {
   expect(look).toHaveBeenLastCalledWith(LINK);
   expect(text()).not.toContain("with your YouTube sign-in");
 });
+
+test.each([
+  [true, "even with your sign-in"],
+  [false, "Send it from Chrome with"],
+])("a refused sent video, signed in %s", async (signedIn, words) => {
+  const { send, backend } = show("together");
+  vi.spyOn(backend, "checkLink").mockRejectedValueOnce({ kind: "robotCheck" });
+  await screen.findAllByRole("listitem");
+  await send({
+    type: "fromChrome",
+    link: "https://www.youtube.com/watch?v=made-up",
+    signedIn,
+  });
+  expect(text()).toContain(words);
+});

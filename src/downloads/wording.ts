@@ -61,15 +61,19 @@ const LIVE = "This video is live. Grab cannot download live video.";
 
 // For YouTube there is a way in: the sign-in that comes with a link from Chrome.
 // Grab forgets it when it closes.
-const AGAIN =
-  "Send it from Chrome again, with Use my YouTube sign-in turned on.";
+const FROM_CHROME =
+  "Send it from Chrome with Use my YouTube sign-in turned on.";
+// With the sign-in already used, asking for it again would go round in a circle,
+// with an account at risk.
+const STILL_REFUSED =
+  "YouTube is not letting Grab in, even with your sign-in. Wait a while before you try again.";
 
-function youTubeRefusal({ kind }: GrabError): string | null {
-  if (kind === "signInNeeded")
-    return `This video can only be watched after signing in. ${AGAIN}`;
-  if (kind === "robotCheck")
-    return `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${AGAIN}`;
-  return null;
+function youTubeRefusal({ kind }: GrabError, signedIn = false): string | null {
+  if (kind !== "signInNeeded" && kind !== "robotCheck") return null;
+  if (signedIn) return STILL_REFUSED;
+  return kind === "signInNeeded"
+    ? `This video can only be watched after signing in. ${FROM_CHROME}`
+    : `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${FROM_CHROME}`;
 }
 
 function onYouTube(link: string): boolean {
@@ -86,8 +90,13 @@ const NAME_NOT_ALLOWED =
   'Windows does not allow this name. Choose another, without any of \\ / : * ? " < > |.';
 
 /** Shown under the link field, and for anything else in the add dialog. */
-export function linkErrorText(error: GrabError, link = ""): string {
-  const refusal = onYouTube(link) ? youTubeRefusal(error) : null;
+export function linkErrorText(
+  error: GrabError,
+  link = "",
+  // The sign-in went along with this link.
+  signedIn = false,
+): string {
+  const refusal = onYouTube(link) ? youTubeRefusal(error, signedIn) : null;
   if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":

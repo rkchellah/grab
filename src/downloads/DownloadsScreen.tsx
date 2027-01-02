@@ -112,6 +112,7 @@ export function DownloadsScreen({
           backend={backend}
           link={open.link}
           fromChrome={open.turn !== undefined}
+          signedIn={open.signedIn}
           note={
             open.turn
               ? `Sent from Chrome${open.signedIn ? ", with your YouTube sign-in" : ""}.`
