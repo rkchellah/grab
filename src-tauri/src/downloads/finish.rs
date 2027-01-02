@@ -191,7 +191,7 @@ mod tests {
             let part = folder.path.join(".part");
             fs::write(&part, "new").unwrap();
             fs::write(folder.path.join("a.txt"), "old").unwrap();
-            fs::write(folder.path.join("a.1.txt"), "older").unwrap();
+            fs::write(folder.path.join("a (1).txt"), "older").unwrap();
 
             let used = if links {
                 publish(&part, &folder.path, "a.txt", "a.txt")
@@ -199,11 +199,11 @@ mod tests {
                 publish_with(&part, &folder.path, "a.txt", "a.txt", no_hard_links)
             };
 
-            assert_eq!(used.unwrap(), "a.2.txt");
+            assert_eq!(used.unwrap(), "a (2).txt");
             let read = |name: &str| fs::read_to_string(folder.path.join(name)).unwrap();
             assert_eq!(read("a.txt"), "old");
-            assert_eq!(read("a.1.txt"), "older");
-            assert_eq!(read("a.2.txt"), "new");
+            assert_eq!(read("a (1).txt"), "older");
+            assert_eq!(read("a (2).txt"), "new");
             assert!(!part.exists());
         }
     }

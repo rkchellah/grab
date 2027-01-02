@@ -233,23 +233,40 @@ fn shorten(name: &str) -> String {
     }
     let (stem, extension) = split(name);
     let extension = if units(extension) > 20 { "" } else { extension };
-    let room = LONGEST - units(extension);
-    let mut short = String::new();
-    for c in stem.chars() {
-        if units(&short) + c.len_utf16() > room {
-            break;
-        }
-        short.push(c);
-    }
-    format!("{}{extension}", short.trim_end_matches([' ', '.']))
+    format!("{}{extension}", cut(stem, LONGEST - units(extension)))
 }
 
-/// `name`, then `report.1.pdf`, `report.2.pdf` and so on, as aria2 does.
+/// As much of `text` as fits in `room` UTF-16 units, not ending in a space or
+/// a dot.
+fn cut(text: &str, room: usize) -> &str {
+    let mut used = 0;
+    let end = text
+        .char_indices()
+        .find(|(_, c)| {
+            used += c.len_utf16();
+            used > room
+        })
+        .map_or(text.len(), |(at, _)| at);
+    text[..end].trim_end_matches([' ', '.'])
+}
+
+/// `name`, then `report (1).pdf`, `report (2).pdf` and so on, as Chrome and
+/// Explorer number a file whose name is taken. A number after a dot would read
+/// as a version: `tool-v5.2.1.zip` is not a newer `tool-v5.2.zip`.
 pub fn candidates(name: &str) -> impl Iterator<Item = String> {
     let (stem, extension) = split(name);
-    let (stem, extension) = (stem.to_string(), extension.to_string());
-    std::iter::once(name.to_string())
-        .chain((1..10_000).map(move |n| format!("{stem}.{n}{extension}")))
+    // An ending too long to be a file type is cut like the rest of the name.
+    let (stem, extension) = if units(extension) > 20 {
+        (name.to_string(), String::new())
+    } else {
+        (stem.to_string(), extension.to_string())
+    };
+    std::iter::once(name.to_string()).chain((1..10_000).map(move |n| {
+        // A longer name than `clean` gives could not be opened or renamed.
+        let number = format!(" ({n})");
+        let room = LONGEST - units(&number) - units(&extension);
+        format!("{}{number}{extension}", cut(&stem, room))
+    }))
 }
 
 #[cfg(test)]
@@ -426,7 +443,21 @@ mod tests {
     #[test]
     fn numbers_go_before_the_extension() {
         let first: Vec<_> = candidates("report.pdf").take(3).collect();
-        assert_eq!(first, ["report.pdf", "report.1.pdf", "report.2.pdf"]);
-        assert_eq!(candidates(".env").nth(1).as_deref(), Some(".env.1"));
+        assert_eq!(first, ["report.pdf", "report (1).pdf", "report (2).pdf"]);
+        let second = |name: &str| candidates(name).nth(1).unwrap();
+        assert_eq!(second(".env"), ".env (1)");
+        assert_eq!(second("scrcpy-win64-v5.2.zip"), "scrcpy-win64-v5.2 (1).zip");
+        // A name as long as `clean` lets it be makes room for its number.
+        for long in [
+            format!("{}.pdf", "a".repeat(LONGEST - 4)),
+            format!("{}.pdf", "\u{1f600}".repeat(150)),
+            format!("a.{}", "b".repeat(LONGEST)),
+        ] {
+            let name = clean(&long);
+            for numbered in [second(&name), candidates(&name).nth(9999).unwrap()] {
+                assert!(units(&numbered) <= LONGEST, "{numbered}");
+                assert_eq!(clean(&numbered), numbered);
+            }
+        }
     }
 }
