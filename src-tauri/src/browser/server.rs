@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::NamedPipeServer;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use super::protocol::{self, Refusal, Request};
 use super::register::{Registration, Status};
@@ -15,6 +15,8 @@ use crate::downloads::{Core, GrabError};
 
 /// The host waits no longer than this.
 const DEADLINE: Duration = Duration::from_secs(20);
+/// After an error, so that a lasting one does not spin.
+const PAUSE: Duration = Duration::from_millis(200);
 
 pub struct Server {
     pub core: Core,
@@ -23,20 +25,40 @@ pub struct Server {
     pub show: Box<dyn Fn() + Send + Sync>,
 }
 
-/// Listens until Grab closes. Fails if the pipe cannot be Grab's alone.
+/// Listens until Grab closes. Fails only if the pipe cannot be Grab's alone:
+/// after that, an error costs the one connection it belongs to.
 pub async fn serve(server: Server, identifier: &str) -> io::Result<()> {
     let name = pipe_name(identifier)?;
     let allowed = windows::OwnSignIn::new(&windows::sign_in()?)?;
     let server = Arc::new(server);
     let mut listening = allowed.pipe(&name, true)?;
     loop {
-        listening.connect().await?;
+        let connected = listening.connect().await;
         // The next one is made first, so that the name never goes away.
-        let connected = std::mem::replace(&mut listening, allowed.pipe(&name, false)?);
-        let server = server.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = timeout(DEADLINE, server.talk(connected)).await;
-        });
+        let next = another(&allowed, &name).await;
+        let pipe = std::mem::replace(&mut listening, next);
+        match connected {
+            Ok(()) => {
+                let server = server.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = timeout(DEADLINE, server.talk(pipe)).await;
+                });
+            }
+            Err(error) => {
+                eprintln!("a connection from Chrome failed: {error}");
+                sleep(PAUSE).await;
+            }
+        }
+    }
+}
+
+async fn another(allowed: &windows::OwnSignIn, name: &str) -> NamedPipeServer {
+    loop {
+        match allowed.pipe(name, false) {
+            Ok(pipe) => return pipe,
+            Err(error) => eprintln!("could not listen for Chrome: {error}"),
+        }
+        sleep(PAUSE).await;
     }
 }
 

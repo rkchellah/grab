@@ -147,6 +147,8 @@ pub struct OwnSignIn(*mut c_void);
 
 // SAFETY: the descriptor is only read after it is made.
 unsafe impl Send for OwnSignIn {}
+// SAFETY: as above; nothing writes through the pointer.
+unsafe impl Sync for OwnSignIn {}
 
 impl OwnSignIn {
     pub fn new(sid: &str) -> io::Result<OwnSignIn> {

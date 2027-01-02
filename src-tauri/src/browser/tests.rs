@@ -39,16 +39,19 @@ fn a_message_through_the_pipe_is_answered_and_the_other_end_is_known() {
     let listening = identifier.clone();
     let served = tauri::async_runtime::spawn(async move { serve(server, &listening).await });
 
-    let ask = |message: &str| {
+    let open = || {
         let name = pipe_name(&identifier).unwrap();
         let began = Instant::now();
-        let mut pipe = loop {
+        loop {
             match OpenOptions::new().read(true).write(true).open(&name) {
-                Ok(pipe) => break pipe,
+                Ok(pipe) => return pipe,
                 Err(error) => assert!(began.elapsed() < Duration::from_secs(10), "{error}"),
             }
             sleep(Duration::from_millis(20));
-        };
+        }
+    };
+    let ask = |message: &str| {
+        let mut pipe = open();
         let server = windows::server_program(&pipe).unwrap();
         assert_eq!(
             server.canonicalize().unwrap(),
@@ -59,6 +62,10 @@ fn a_message_through_the_pipe_is_answered_and_the_other_end_is_known() {
     };
     let ok = r#"{"type":"ok","v":1}"#;
 
+    // Callers that hang up at once do not stop the listening.
+    for _ in 0..20 {
+        drop(open());
+    }
     assert_eq!(ask(r#"{"v":1,"type":"ping"}"#), ok);
     let heard = Registration {
         hosts: String::new(),
