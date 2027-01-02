@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Grab">
+  <!-- For icon.ico, 48px and up: one colour, so that it shows on light and
+       dark taskbars. The gaps keep the last piece separate. -->
+  <g fill="none" stroke="#d96a0b" stroke-width="6">
+    <path d="M27 6H15.5"/>
+    <path d="M13.5 6H12Q6 6 6 12V20Q6 26 12 26H13.5"/>
+    <path d="M15.5 26H20Q26 26 26 20V18"/>
+  </g>
+  <rect fill="#d96a0b" x="15.5" y="11" width="13.5" height="5" rx="1"/>
+</svg>
