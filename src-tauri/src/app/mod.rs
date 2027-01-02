@@ -1,6 +1,7 @@
 //! Window, navigation and start-up.
 
 mod caption;
+mod notify;
 #[cfg(test)]
 mod real_sites;
 mod taskbar;
@@ -8,7 +9,7 @@ mod taskbar;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::browser;
-use crate::downloads::{Core, commands};
+use crate::downloads::{Core, News, commands};
 use crate::media;
 
 /// The page is drawn at the size of the approved mockup as Chella sees it: in a
@@ -38,6 +39,8 @@ pub fn run() -> tauri::Result<()> {
         // No capability lets the screens use it: only Rust reads the clipboard.
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        // No capability either: only Rust says that a download ended.
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let program = std::env::current_exe()?.with_file_name("aria2c.exe");
             let helpers = program.parent().ok_or("the program has no folder")?;
@@ -65,8 +68,14 @@ pub fn run() -> tauri::Result<()> {
                 if let Err(error) = window.set_zoom(ZOOM) {
                     eprintln!("could not set the size of the page: {error}");
                 }
+                let messages = notify::start(app.handle().clone());
                 tauri::async_runtime::spawn(async move {
-                    let hear = move |news| taskbar::show(&window, news);
+                    let hear = move |news| {
+                        taskbar::show(&window, &news);
+                        if let (News::Ended { name, failed }, Some(messages)) = (news, &messages) {
+                            let _ = messages.send(notify::Ending { name, failed });
+                        }
+                    };
                     // Without it the taskbar says nothing, and all else works.
                     if core.report_to(Box::new(hear)).await.is_err() {
                         eprintln!("the taskbar cannot follow the downloads");

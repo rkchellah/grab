@@ -1429,6 +1429,7 @@ fn record(job: &mut Job, status: &Status) {
 fn seen(jobs: &[Job]) -> impl Iterator<Item = Seen<'_>> {
     jobs.iter().filter(|job| !job.cleared).map(|job| Seen {
         id: &job.id,
+        name: &job.name,
         state: &job.state,
         received: job.received,
         total: job.facts.total,

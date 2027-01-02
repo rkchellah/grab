@@ -530,7 +530,11 @@ fn a_download_reports_its_progress_and_its_end() {
         core.save_folder().await.unwrap();
 
         let news: Vec<News> = heard.try_iter().collect();
-        assert_eq!(news.iter().filter(|news| **news == News::Ended).count(), 1);
+        let ended = News::Ended {
+            name: "a.bin".into(),
+            failed: false,
+        };
+        assert_eq!(news.iter().filter(|news| **news == ended).count(), 1);
         assert!(
             news.iter()
                 .any(|news| matches!(news, News::Overall(Overall::Percent(1..100))))

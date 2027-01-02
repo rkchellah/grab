@@ -6,8 +6,8 @@ use tauri::{UserAttentionType, WebviewWindow};
 use crate::downloads::{News, Overall};
 
 /// Never brings the window forward or takes the keyboard.
-pub fn show(window: &WebviewWindow, news: News) {
-    let done = match news {
+pub fn show(window: &WebviewWindow, news: &News) {
+    let done = match *news {
         News::Overall(overall) => {
             let (status, progress) = match overall {
                 Overall::Idle => (ProgressBarStatus::None, None),
@@ -24,7 +24,7 @@ pub fn show(window: &WebviewWindow, news: News) {
         // other kind until the window is opened. Nothing when it is in front
         // (`request_user_attention` in tao's platform_impl/windows/window.rs,
         // which calls FlashWindowEx).
-        News::Ended => window.request_user_attention(Some(UserAttentionType::Informational)),
+        News::Ended { .. } => window.request_user_attention(Some(UserAttentionType::Informational)),
     };
     if let Err(error) = done {
         eprintln!("could not change the taskbar button: {error}");

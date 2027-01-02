@@ -15,11 +15,14 @@ pub enum Overall {
     Percent(u8),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum News {
     Overall(Overall),
     /// A download has just finished, or failed.
-    Ended,
+    Ended {
+        name: String,
+        failed: bool,
+    },
 }
 
 pub type Hear = Box<dyn Fn(News) + Send>;
@@ -27,6 +30,7 @@ pub type Hear = Box<dyn Fn(News) + Send>;
 /// One download, as far as this needs to know it.
 pub struct Seen<'a> {
     pub id: &'a str,
+    pub name: &'a str,
     pub state: &'a DownloadState,
     pub received: u64,
     pub total: Option<u64>,
@@ -60,7 +64,10 @@ impl Activity {
                 // One that starts again is forgotten here, and is news again
                 // the next time it ends.
                 if !self.ended.contains(job.id) {
-                    news = vec![News::Ended];
+                    news.push(News::Ended {
+                        name: job.name.to_string(),
+                        failed: matches!(job.state, DownloadState::Failed { .. }),
+                    });
                 }
                 ended.insert(job.id.to_string());
             } else if matches!(
@@ -125,6 +132,7 @@ mod tests {
     fn seen(jobs: &[Job]) -> impl Iterator<Item = Seen<'_>> {
         jobs.iter().map(|(id, state, received, total)| Seen {
             id,
+            name: id,
             state,
             received: *received,
             total: *total,
@@ -162,6 +170,13 @@ mod tests {
         );
     }
 
+    fn ended(name: &str, failed: bool) -> News {
+        News::Ended {
+            name: name.into(),
+            failed,
+        }
+    }
+
     #[test]
     fn only_a_new_end_is_news() {
         let mut activity = Activity::new(seen(&[("old", FINISHED, 1, Some(1))]));
@@ -169,7 +184,10 @@ mod tests {
         let old = ("old", FINISHED, 1, Some(1));
 
         assert_eq!(look(&[old.clone(), ("a", PAUSED, 0, None)]), []);
-        assert_eq!(look(&[old.clone(), ("a", FAILED, 0, None)]), [News::Ended]);
+        assert_eq!(
+            look(&[old.clone(), ("a", FAILED, 0, None)]),
+            [ended("a", true)]
+        );
         assert_eq!(look(&[old.clone(), ("a", FAILED, 0, None)]), []);
         // Tried again, it is news again.
         assert_eq!(
@@ -178,7 +196,7 @@ mod tests {
         );
         assert_eq!(
             look(&[old.clone(), ("a", FINISHED, 0, None)]),
-            [News::Ended]
+            [ended("a", false)]
         );
         // Removed by hand.
         assert_eq!(look(&[old]), []);
