@@ -25,6 +25,7 @@ export const item = (change: Partial<DownloadItem> = {}): DownloadItem => ({
   state: "in_progress",
   paused: false,
   canResume: false,
+  danger: "safe",
   ...change,
 });
 
