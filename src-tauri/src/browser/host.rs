@@ -52,13 +52,17 @@ fn answer(identifier: String) -> Vec<u8> {
 fn pass_on(identifier: &str, body: &[u8]) -> Result<Vec<u8>, Refusal> {
     // Only what the button sends opens Grab. A ping only asks, and a download
     // Chrome was making is left to Chrome.
-    let may_start = matches!(protocol::parse(body)?, Request::Send { .. });
-    let mut pipe = connect(identifier, may_start).map_err(|_| Refusal::GrabClosed)?;
+    let from_button = matches!(protocol::parse(body)?, Request::Send { .. });
+    let mut pipe = connect(identifier, from_button).map_err(|_| Refusal::GrabClosed)?;
     // Another program could have made a pipe of the same name to pose as Grab.
     let server = windows::server_program(&pipe).and_then(|path| path.canonicalize());
     let own = env::current_exe().and_then(|path| path.canonicalize());
     if !matches!((server, own), (Ok(server), Ok(own)) if server == own) {
         return Err(Refusal::Refused);
+    }
+    // Only for what the user asked to see, and only once it is known to be Grab.
+    if from_button {
+        windows::let_server_take_front(&pipe);
     }
     protocol::write_frame(&mut pipe, body).map_err(|_| Refusal::GrabClosed)?;
     protocol::read_frame(&mut pipe).map_err(|_| Refusal::GrabClosed)
