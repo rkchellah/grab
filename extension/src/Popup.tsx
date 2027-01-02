@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { mainButton } from "../../src/shared";
+import { plainButton } from "../../src/shared";
 import { catching } from "./catch";
 import { ask, onWeb } from "./host";
 import { NOT_CONNECTED, sendProblem } from "./wording";
@@ -100,7 +100,7 @@ export function Popup() {
         {apart ? (
           <button
             type="button"
-            className={`${mainButton} w-full py-2`}
+            className={`${plainButton} w-full py-2`}
             onClick={() => void connect()}
           >
             Try again
@@ -108,7 +108,7 @@ export function Popup() {
         ) : (
           <button
             type="button"
-            className={`${mainButton} w-full py-2`}
+            className={`${plainButton} w-full py-2`}
             disabled={link === "checking" || !url || cannot || sending !== "no"}
             onClick={() => void send(url ?? "")}
           >
