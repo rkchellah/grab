@@ -8,6 +8,7 @@
     "build": "vite build && vite build -c extension/vite.config.ts",
     "tauri": "tauri",
     "fetch:programs": "node scripts/fetch-programs.mjs",
+    "installer": "npm run fetch:programs && tauri build --config src-tauri/tauri.installer.conf.json",
     "check:types": "tsc",
     "check:lint": "biome ci --error-on-warnings .",
     "check:test": "vitest run",
