@@ -81,7 +81,7 @@ describe("the add dialog", () => {
     ["signin", "only be watched after signing in"],
     ["robot", "thinks Grab is a robot. Wait a while, then try again later."],
     ["live", "cannot download live video"],
-    ["novideo", "found no video on this page"],
+    ["novideo", "For a file, press the page's download button"],
     ["helper", "has stopped or is too old"],
   ])("%s: the reason sits under the link", async (path, reason) => {
     await look(path);
