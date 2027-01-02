@@ -16,6 +16,7 @@ use super::manager::Message;
 use super::model::{Download, DownloadState, PauseReason, Update};
 use super::store::{Record, Store};
 use super::{Boxed, Choice, Core, Found, GrabError, Offer, Request, Shared, VideoHelper};
+use super::{Cookie, SignIn};
 use crate::shared::testing::Folder;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -284,7 +285,7 @@ async fn part_way(core: &Core) -> Download {
 }
 
 async fn start(core: &Core, link: String) -> super::model::LinkCheck {
-    let check = core.check_link(link).await.unwrap();
+    let check = core.check_link(link, false).await.unwrap();
     core.add(check.check_id.clone(), None).await.unwrap();
     check
 }
@@ -451,7 +452,7 @@ fn refusals_and_bad_links_say_why() {
             "file:///C:/a",
             "magnet:?xt=a",
         ] {
-            let found = core.check_link(link.to_string()).await;
+            let found = core.check_link(link.to_string(), false).await;
             assert_eq!(found.unwrap_err(), GrabError::InvalidLink, "{link}");
         }
         for (status, error) in [
@@ -462,9 +463,14 @@ fn refusals_and_bad_links_say_why() {
             (500, GrabError::Server),
         ] {
             server.set(|s| s.status = status);
-            assert_eq!(core.check_link(server.link("a")).await.unwrap_err(), error);
+            assert_eq!(
+                core.check_link(server.link("a"), false).await.unwrap_err(),
+                error
+            );
         }
-        let nowhere = core.check_link("http://127.0.0.1:1/a".to_string()).await;
+        let nowhere = core
+            .check_link("http://127.0.0.1:1/a".to_string(), false)
+            .await;
         assert_eq!(nowhere.unwrap_err(), GrabError::Network);
 
         // Refused after the check, so that aria2 is the one to hear it.
@@ -474,7 +480,7 @@ fn refusals_and_bad_links_say_why() {
             (404, GrabError::NotFound),
         ] {
             server.set(|s| s.status = 200);
-            let check = core.check_link(server.link("a")).await.unwrap();
+            let check = core.check_link(server.link("a"), false).await.unwrap();
             server.set(|s| s.status = status);
             core.add(check.check_id, None).await.unwrap();
             let (download, found) = failed(&core).await;
@@ -629,7 +635,7 @@ fn a_folder_too_long_for_aria2_or_gone_cannot_be_written() {
         core.set_save_folder(folder.path.join("gone"))
             .await
             .unwrap();
-        let check = core.check_link(server.link("a.bin")).await.unwrap();
+        let check = core.check_link(server.link("a.bin"), false).await.unwrap();
         assert_eq!(
             core.add(check.check_id, None).await,
             Err(GrabError::CannotWrite)
@@ -666,7 +672,10 @@ fn a_missing_or_stopped_aria2_is_reported_and_replaced() {
             Arc::new(FakeVideos::default()),
         )
         .unwrap();
-        let check = missing.check_link(server.link("a.bin")).await.unwrap();
+        let check = missing
+            .check_link(server.link("a.bin"), false)
+            .await
+            .unwrap();
         assert_eq!(
             missing.add(check.check_id, None).await,
             Err(GrabError::Engine)
@@ -938,7 +947,7 @@ fn the_screens_hear_that_a_refusal_is_being_checked() {
     block_on(async {
         let (server, folder) = (Server::new(1000), Folder::new());
         let core = core(&folder);
-        let check = core.check_link(server.link("a")).await.unwrap();
+        let check = core.check_link(server.link("a"), false).await.unwrap();
         server.set(|s| s.status = 403);
         let receive = updates(&core).await;
         core.add(check.check_id, None).await.unwrap();
@@ -978,7 +987,7 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
         .unwrap();
         start(&core, server.link("a.bin")).await;
         part_way(&core).await;
-        let check = core.check_link(server.link("b.bin")).await.unwrap();
+        let check = core.check_link(server.link("b.bin"), false).await.unwrap();
 
         let id = process_id(&core).await;
         let receive = updates(&core).await;
@@ -1273,7 +1282,10 @@ fn what_cannot_resume_starts_again_and_a_failure_stays_a_failure() {
     block_on(async {
         let (server, folder) = (Server::new(4 * MIB), Folder::new());
         let first = core(&folder);
-        let check = first.check_link(server.link("gone.bin")).await.unwrap();
+        let check = first
+            .check_link(server.link("gone.bin"), false)
+            .await
+            .unwrap();
         server.set(|s| s.status = 404);
         first.add(check.check_id, None).await.unwrap();
         failed(&first).await;
@@ -1399,7 +1411,7 @@ fn a_database_that_cannot_be_opened_is_left_alone() {
             let core = core(&folder);
             let found = core.watch(Box::new(|_| {})).await;
             assert_eq!(found, Err(GrabError::Unknown));
-            let check = core.check_link(server.link("a")).await;
+            let check = core.check_link(server.link("a"), false).await;
             assert_eq!(check.unwrap_err(), GrabError::Unknown);
             assert!(!core.close_blocked().await);
             core.shutdown().await;
@@ -1553,7 +1565,7 @@ fn undo_while_a_link_is_being_checked_does_not_strand_the_download() {
     block_on(async {
         let (server, folder) = (Server::new(MIB), Folder::new());
         let core = core(&folder);
-        let check = core.check_link(server.link("a.bin")).await.unwrap();
+        let check = core.check_link(server.link("a.bin"), false).await.unwrap();
         server.set(|s| s.status = 500);
         core.add(check.check_id, None).await.unwrap();
         let (download, _) = failed(&core).await;
@@ -1605,7 +1617,7 @@ fn undo_never_leaves_more_than_three_running() {
     block_on(async {
         let (server, folder) = (Server::new(16 * MIB), Folder::new());
         let core = core(&folder);
-        let check = core.check_link(server.link("3.bin")).await.unwrap();
+        let check = core.check_link(server.link("3.bin"), false).await.unwrap();
         server.set(|s| s.status = 500);
         core.add(check.check_id, None).await.unwrap();
         let third = failed(&core).await.0.id;
@@ -1616,7 +1628,7 @@ fn undo_never_leaves_more_than_three_running() {
         });
         start(&core, server.link("1.bin")).await;
         start(&core, server.link("2.bin")).await;
-        let fourth = core.check_link(server.link("4.bin")).await.unwrap();
+        let fourth = core.check_link(server.link("4.bin"), false).await.unwrap();
 
         server.set(|s| s.late = Duration::from_secs(3));
         core.resume(third).await.unwrap();
@@ -1653,25 +1665,25 @@ fn a_web_page_is_not_taken_for_a_file() {
                 s.ranges = ranges;
             });
             for path in ["watch", "moved"] {
-                let found = core.check_link(server.link(path)).await;
+                let found = core.check_link(server.link(path), false).await;
                 // The fake helper finds no video on any page.
                 assert_eq!(found.unwrap_err(), GrabError::NoVideo, "{kind} {path}");
             }
         }
         // `inline` is how a browser shows a page, even if the name says otherwise.
         server.set(|s| s.disposition = Some("inline; filename=\"attachment.html\""));
-        let found = core.check_link(server.link("a")).await;
+        let found = core.check_link(server.link("a"), false).await;
         assert_eq!(found.unwrap_err(), GrabError::NoVideo);
 
         // A page sent to be saved is a file.
         for sent in ["attachment", "Attachment; filename=\"a.html\""] {
             server.set(|s| s.disposition = Some(sent));
-            core.check_link(server.link("a")).await.unwrap();
+            core.check_link(server.link("a"), false).await.unwrap();
         }
         server.set(|s| s.disposition = None);
         for kind in [Some("application/zip"), Some("text/plain"), None] {
             server.set(|s| s.kind = kind);
-            core.check_link(server.link("a")).await.unwrap();
+            core.check_link(server.link("a"), false).await.unwrap();
         }
         core.shutdown().await;
     });
@@ -1691,6 +1703,8 @@ struct FakeVideos {
     join: AtomicBool,
     /// The estimate of the size changes all the time, as yt-dlp's can.
     wobble: AtomicBool,
+    /// The sign-in of each lookup and each download.
+    signed: Mutex<Vec<Option<SignIn>>>,
 }
 
 const VIDEO_BYTES: usize = 6000;
@@ -1714,14 +1728,19 @@ fn page() -> Found {
 }
 
 impl VideoHelper for FakeVideos {
-    fn remembered(&self, link: &str) -> Option<Found> {
+    fn remembered(&self, link: &str, _: Option<&SignIn>) -> Option<Found> {
         let remembered = self.remembered.lock().unwrap();
         let same = remembered.as_ref().filter(|(known, _)| known == link);
         same.map(|(_, found)| found.clone())
     }
 
-    fn look_up(self: Arc<Self>, link: String) -> Boxed<Result<Found, GrabError>> {
+    fn look_up(
+        self: Arc<Self>,
+        link: String,
+        sign_in: Option<SignIn>,
+    ) -> Boxed<Result<Found, GrabError>> {
         Box::pin(async move {
+            self.signed.lock().unwrap().push(sign_in);
             self.lookups.fetch_add(1, Ordering::SeqCst);
             if link.contains("slow-page") {
                 tokio::time::sleep(Duration::from_secs(30)).await;
@@ -1740,6 +1759,7 @@ impl VideoHelper for FakeVideos {
         progress: Shared,
     ) -> Boxed<Result<(), GrabError>> {
         Box::pin(async move {
+            self.signed.lock().unwrap().push(request.sign_in.clone());
             self.downloads.fetch_add(1, Ordering::SeqCst);
             if let Some(error) = self.fails.lock().unwrap().take() {
                 return Err(error);
@@ -1772,7 +1792,7 @@ fn with_videos(folder: &Folder, videos: Arc<FakeVideos>) -> Core {
 }
 
 async fn start_video(core: &Core, link: &str, choice: Choice) -> String {
-    let check = core.check_link(link.to_string()).await.unwrap();
+    let check = core.check_link(link.to_string(), false).await.unwrap();
     core.add(check.check_id, Some(choice)).await.unwrap();
     list(core).await.pop().unwrap().id
 }
@@ -1802,7 +1822,7 @@ fn a_video_page_is_offered_and_saved_under_a_safe_short_name() {
         let videos = Arc::new(FakeVideos::default());
         let core = with_videos(&folder, videos.clone());
         let link = server.link("video");
-        let check = core.check_link(link.clone()).await.unwrap();
+        let check = core.check_link(link.clone(), false).await.unwrap();
         assert!(check.can_resume);
         assert_eq!(check.total_bytes, Some(VIDEO_BYTES as u64));
         assert!(
@@ -1851,11 +1871,11 @@ fn changing_the_folder_does_not_look_the_video_up_again() {
         server.set(|s| s.kind = Some("text/html"));
         let videos = Arc::new(FakeVideos::default());
         let core = with_videos(&folder, videos.clone());
-        core.check_link(server.link("video")).await.unwrap();
+        core.check_link(server.link("video"), false).await.unwrap();
 
         let asked = server.asked.lock().unwrap().len();
         core.set_save_folder(other.path.clone()).await.unwrap();
-        core.check_link(server.link("video")).await.unwrap();
+        core.check_link(server.link("video"), false).await.unwrap();
         assert_eq!(videos.lookups.load(Ordering::SeqCst), 1);
         assert_eq!(
             server.asked.lock().unwrap().len(),
@@ -1865,7 +1885,7 @@ fn changing_the_folder_does_not_look_the_video_up_again() {
 
         // A failed lookup is not remembered.
         for _ in 0..2 {
-            let none = core.check_link(server.link("page")).await;
+            let none = core.check_link(server.link("page"), false).await;
             assert_eq!(none.unwrap_err(), GrabError::NoVideo);
         }
         assert_eq!(videos.lookups.load(Ordering::SeqCst), 3);
@@ -1881,9 +1901,9 @@ fn a_new_check_stops_the_one_before() {
         let core = with_videos(&folder, Arc::new(FakeVideos::default()));
         let first = core.clone();
         let link = server.link("video/slow-page");
-        let slow = tauri::async_runtime::spawn(async move { first.check_link(link).await });
+        let slow = tauri::async_runtime::spawn(async move { first.check_link(link, false).await });
         tokio::time::sleep(Duration::from_millis(500)).await;
-        core.check_link(server.link("video")).await.unwrap();
+        core.check_link(server.link("video"), false).await.unwrap();
         assert_eq!(slow.await.unwrap().unwrap_err(), GrabError::OutOfDate);
         core.shutdown().await;
     });
@@ -2051,7 +2071,7 @@ fn a_page_that_refuses_grab_is_still_offered_to_the_helper() {
         let core = with_videos(&folder, videos.clone());
         let check = async |status, kind, path: &str| {
             server.set(|s| (s.status, s.kind) = (status, kind));
-            core.check_link(server.link(path)).await
+            core.check_link(server.link(path), false).await
         };
         let html = Some("text/html; charset=utf-8");
 
@@ -2212,10 +2232,11 @@ fn a_link_from_chrome_waits_for_the_screens() {
         let folder = Folder::new();
         let core = core(&folder);
         assert_eq!(
-            core.offer_from_chrome("file:///c:/x".to_string()).await,
+            core.offer_from_chrome("file:///c:/x".to_string(), None)
+                .await,
             Err(GrabError::InvalidLink)
         );
-        core.offer_from_chrome("https://a.test/early".to_string())
+        core.offer_from_chrome("https://a.test/early".to_string(), None)
             .await
             .unwrap();
 
@@ -2223,13 +2244,13 @@ fn a_link_from_chrome_waits_for_the_screens() {
         let watch = || {
             let send = send.clone();
             Box::new(move |update| {
-                if let Update::FromChrome { link } = update {
+                if let Update::FromChrome { link, .. } = update {
                     let _ = send.send(link);
                 }
             })
         };
         core.watch(watch()).await.unwrap();
-        core.offer_from_chrome("https://a.test/later".to_string())
+        core.offer_from_chrome("https://a.test/later".to_string(), None)
             .await
             .unwrap();
         // A screen that reloads is not given an old link again.
@@ -2238,5 +2259,51 @@ fn a_link_from_chrome_waits_for_the_screens() {
         let sent: Vec<String> = receive.try_iter().collect();
         assert_eq!(sent, ["https://a.test/early", "https://a.test/later"]);
         core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_sign_in_goes_only_with_the_link_chrome_sent() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        server.set(|s| s.kind = Some("text/html"));
+        let videos = Arc::new(FakeVideos::default());
+        let core = with_videos(&folder, videos.clone());
+        let sign_in = SignIn::new(vec![Cookie {
+            name: "SID".into(),
+            value: "very-secret".into(),
+            domain: ".youtube.com".into(),
+            path: "/".into(),
+            secure: true,
+            expires: None,
+        }]);
+        let link = server.link("video");
+        core.offer_from_chrome(link.clone(), sign_in.clone())
+            .await
+            .unwrap();
+        // The fake remembers by address alone, so each check is a new lookup.
+        let check = async |link: &str, from_chrome| {
+            *videos.remembered.lock().unwrap() = None;
+            core.check_link(link.to_string(), from_chrome)
+                .await
+                .unwrap()
+        };
+
+        // Typed or pasted, the same address goes without it.
+        check(&link, false).await;
+        check(&server.link("video2"), true).await;
+        let checked = check(&link, true).await;
+        core.add(checked.check_id, Some(Choice::Best))
+            .await
+            .unwrap();
+        finished(&core).await;
+        assert_eq!(
+            *videos.signed.lock().unwrap(),
+            [None, None, sign_in.clone(), sign_in]
+        );
+
+        core.shutdown().await;
+        let database = fs::read(folder.database()).unwrap();
+        assert!(!database.windows(11).any(|at| at == b"very-secret"));
     });
 }

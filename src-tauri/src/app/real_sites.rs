@@ -75,7 +75,7 @@ fn videos_from_the_real_sites() {
             let core = Core::new(aria2, folder.path.clone(), &folder.database(), videos).unwrap();
 
             let began = Instant::now();
-            let check = match core.check_link(link.to_string()).await {
+            let check = match core.check_link(link.to_string(), false).await {
                 Ok(check) => check,
                 Err(error) => {
                     println!("site {number}: {error:?}");
@@ -94,7 +94,7 @@ fn videos_from_the_real_sites() {
 
             for offer in &found.choices {
                 // The lookup is remembered, so the site is not asked again.
-                let check = core.check_link(link.to_string()).await.unwrap();
+                let check = core.check_link(link.to_string(), false).await.unwrap();
                 core.add(check.check_id, Some(offer.choice)).await.unwrap();
                 let mut paused = offer.choice != Choice::Best;
                 let began = Instant::now();

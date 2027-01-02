@@ -7,6 +7,8 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::downloads::{Cookie, SignIn};
+
 /// The most one message may hold. Chrome allows far more.
 pub const LIMIT: usize = 256 * 1024;
 const LONGEST_LINK: usize = 8192;
@@ -24,6 +26,9 @@ pub enum Request {
     /// From the button or the menu: open the add dialog.
     Send {
         url: String,
+        /// The YouTube sign-in, when the user has switched it on.
+        #[serde(default)]
+        cookies: Vec<Cookie>,
     },
     /// A download Chrome was about to make.
     Catch {
@@ -54,8 +59,11 @@ pub fn parse(bytes: &[u8]) -> Result<Request, Refusal> {
     }
     let request: Request = serde_json::from_value(message).map_err(|_| Refusal::BadMessage)?;
     match &request {
-        Request::Send { url } | Request::Catch { url, .. } if url.len() > LONGEST_LINK => {
+        Request::Send { url, .. } | Request::Catch { url, .. } if url.len() > LONGEST_LINK => {
             Err(Refusal::InvalidLink)
+        }
+        Request::Send { url, cookies } if !SignIn::accepts(url, cookies) => {
+            Err(Refusal::BadMessage)
         }
         _ => Ok(request),
     }
@@ -130,8 +138,10 @@ mod tests {
             r#"{"v":1,"type":"run"}"#,
             r#"{"v":1,"type":"ping","url":"u"}"#,
             r#"{"v":1,"type":"send"}"#,
-            // Cookies come with C4.
-            r#"{"v":1,"type":"send","url":"u","cookies":[]}"#,
+            // Cookies go only with YouTube.
+            r#"{"v":1,"type":"send","url":"https://a.test/","cookies":[{"name":"a","value":"b","domain":".youtube.com","path":"/","secure":true}]}"#,
+            r#"{"v":1,"type":"send","url":"https://youtu.be/a","cookies":[{"name":"a"}]}"#,
+            r#"{"v":1,"type":"catch","url":"https://youtu.be/a","cookies":[]}"#,
             r#"{"v":1,"type":"catch","url":"u","size":-1}"#,
         ] {
             assert_eq!(read(bad), Err(Refusal::BadMessage), "{bad}");
