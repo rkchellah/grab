@@ -29,6 +29,10 @@ pub enum GrabError {
     CannotWrite,
     FileChanged,
     FileMissing,
+    /// Another file has the name asked for.
+    NameTaken,
+    /// Windows does not allow the name asked for.
+    NameNotAllowed,
     Engine,
     OutOfDate,
     Unknown,

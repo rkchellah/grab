@@ -52,6 +52,8 @@ pub enum Message {
     UndoClear(Reply<()>),
     ClearFinished(Reply<()>),
     FileToShow(String, Reply<PathBuf>),
+    FileToOpen(String, Reply<PathBuf>),
+    Rename(String, String, Reply<()>),
     CloseBlocked(Reply<bool>),
     Shutdown(Reply<()>),
     #[cfg(test)]
@@ -264,6 +266,7 @@ impl Job {
             can_resume: self.facts.can_resume,
             pieces: self.pieces.clone(),
             video: self.video,
+            can_open: !self.is_unfinished() && name::can_open(&self.name),
             state: self.state.clone(),
         }
     }
@@ -313,6 +316,7 @@ impl Manager {
             undo_until: None,
         };
         manager.persist(true);
+        manager.finish_renaming()?;
         Ok(manager)
     }
 
@@ -444,6 +448,12 @@ impl Manager {
             }
             Message::FileToShow(id, reply) => {
                 let _ = reply.send(self.file_to_show(&id));
+            }
+            Message::FileToOpen(id, reply) => {
+                let _ = reply.send(self.file_to_open(&id));
+            }
+            Message::Rename(id, name, reply) => {
+                let _ = reply.send(self.rename(&id, &name));
             }
             Message::CloseBlocked(reply) => {
                 let _ = reply.send(Ok(self.close_blocked()));
@@ -961,6 +971,71 @@ impl Manager {
             return Err(GrabError::FileMissing);
         }
         Ok(path)
+    }
+
+    fn file_to_open(&self, id: &str) -> Result<PathBuf, GrabError> {
+        let file = self.file_to_show(id)?;
+        // Asked of the name on disk, whatever the screens were told.
+        if !name::can_open(&self.jobs[self.index(id)?].name) {
+            return Err(GrabError::OutOfDate);
+        }
+        Ok(file)
+    }
+
+    /// Renames a finished file, keeping its ending. The database is told what
+    /// is about to happen before the file moves (`finish_renaming`).
+    fn rename(&mut self, id: &str, stem: &str) -> Result<(), GrabError> {
+        self.file_to_show(id)?;
+        let index = self.index(id)?;
+        let old = self.jobs[index].name.clone();
+        let new = name::renamed(&old, stem).ok_or(GrabError::NameNotAllowed)?;
+        if new == old {
+            return Ok(());
+        }
+        self.store
+            .set_renaming(Some((id, &new)))
+            .map_err(|_| GrabError::CannotWrite)?;
+        let moved = finish::rename(&self.jobs[index].folder, &old, &new);
+        if moved.is_ok() {
+            self.jobs[index].name = new;
+            self.persist(false);
+        }
+        // Left in place if the list could not be saved, for the next start.
+        let job = &self.jobs[index];
+        if job
+            .saved
+            .as_ref()
+            .is_some_and(|saved| saved.name == job.name)
+            && let Err(error) = self.store.set_renaming(None)
+        {
+            eprintln!("could not tidy up after a rename: {error}");
+        }
+        moved.map_err(|error| match error.kind() {
+            ErrorKind::AlreadyExists => GrabError::NameTaken,
+            _ => GrabError::CannotWrite,
+        })?;
+        self.send_list();
+        Ok(())
+    }
+
+    /// If Grab died between moving a file and saving its new name, takes the
+    /// new name now.
+    fn finish_renaming(&mut self) -> rusqlite::Result<()> {
+        let Some((id, new)) = self.store.renaming()? else {
+            return Ok(());
+        };
+        let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) else {
+            return self.store.set_renaming(None);
+        };
+        // An unplugged drive answers nothing. Ask again next time.
+        if !job.folder.is_dir() {
+            return Ok(());
+        }
+        if !job.folder.join(&job.name).exists() && job.folder.join(&new).is_file() {
+            job.name = new;
+            self.persist(true);
+        }
+        self.store.set_renaming(None)
     }
 
     /// Warns the screens and says to stay open, if closing would lose a download.

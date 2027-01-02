@@ -97,6 +97,22 @@ pub async fn show_in_folder(core: State<'_, Core>, id: String) -> Result<(), Gra
     tauri_plugin_opener::reveal_item_in_dir(file).map_err(|_| GrabError::Unknown)
 }
 
+/// Only when the user presses Open, and only the kinds `name::can_open` allows.
+#[tauri::command]
+pub async fn open_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    let file = core.file_to_open(id).await?;
+    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|_| GrabError::Unknown)
+}
+
+#[tauri::command]
+pub async fn rename_download(
+    core: State<'_, Core>,
+    id: String,
+    name: String,
+) -> Result<(), GrabError> {
+    core.rename(id, name).await
+}
+
 #[tauri::command]
 pub fn close_app(app: AppHandle) {
     app.exit(0);

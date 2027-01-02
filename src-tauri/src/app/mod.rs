@@ -46,6 +46,8 @@ pub fn run() -> tauri::Result<()> {
             commands::undo_clear_queue,
             commands::clear_finished,
             commands::show_in_folder,
+            commands::open_download,
+            commands::rename_download,
             commands::close_app,
         ])
         .on_window_event(|window, event| {

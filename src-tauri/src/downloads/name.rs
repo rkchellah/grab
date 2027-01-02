@@ -8,6 +8,37 @@ const LONGEST: usize = 200;
 /// A title can run to hundreds of characters (a Facebook one had 645).
 const TITLE: usize = 100;
 
+/// What Grab may hand to Windows to open: video, sound, pictures, PDF and plain
+/// text. A list of what is safe, because a list of what is dangerous is never
+/// complete. Left out on purpose: WMA and WMV, which can carry commands, and
+/// SVG, which can carry script.
+const OPENABLE: [&str; 20] = [
+    "mp4", "mkv", "webm", "mov", "avi", "m4v", // video
+    "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", // sound
+    "jpg", "jpeg", "png", "gif", "webp", // pictures
+    "pdf", "txt",
+];
+
+/// Whether the file of this name may be opened. A name that `clean` would
+/// change is not one Grab gave, and is refused.
+pub fn can_open(name: &str) -> bool {
+    let ending = split(name).1.strip_prefix('.').unwrap_or_default();
+    clean(name) == name
+        && OPENABLE
+            .iter()
+            .any(|safe| ending.eq_ignore_ascii_case(safe))
+}
+
+/// `current` renamed to `stem`, keeping its ending. `None` if Windows would not
+/// take the name, or if it would change the ending. The rules are `clean`'s,
+/// from https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+pub fn renamed(current: &str, stem: &str) -> Option<String> {
+    let ending = split(current).1;
+    let new = format!("{stem}{ending}");
+    let fine = !stem.is_empty() && clean(&new) == new && split(&new).1 == ending;
+    fine.then_some(new)
+}
+
 /// The name a server asks for, or the last part of the link, made safe.
 pub fn from_reply(disposition: Option<&str>, link_path: &str) -> String {
     let asked = disposition.and_then(from_disposition);
@@ -159,7 +190,7 @@ pub fn candidates(name: &str) -> impl Iterator<Item = String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST, candidates, clean, from_reply, units};
+    use super::{LONGEST, can_open, candidates, clean, from_reply, renamed, units};
 
     #[test]
     fn hostile_names_stay_one_harmless_file_name() {
@@ -182,6 +213,56 @@ mod tests {
             (".gitignore", ".gitignore"),
         ] {
             assert_eq!(clean(raw), safe, "for {raw:?}");
+        }
+    }
+
+    #[test]
+    fn only_harmless_kinds_of_file_can_be_opened() {
+        for name in ["a.mp4", "a.M4A", "my photo.JPeg", "x.exe.pdf", "notes.txt"] {
+            assert!(can_open(name), "{name}");
+        }
+        for name in [
+            "a.exe",
+            "a.bat",
+            "a.ps1",
+            "a.js",
+            "a.vbs",
+            "a.msi",
+            "a.scr",
+            "a.lnk",
+            "a.url",
+            "a.html",
+            "a.svg",
+            "a.docx",
+            "a.xlsm",
+            "a.zip",
+            "a.wmv",
+            "a.mp4.exe",
+            "mp4",
+            ".mp4",
+            "a.exe:b.txt",
+            "a.txt ",
+            "a.txt.",
+            "photo\u{202e}gpj.txt",
+        ] {
+            assert!(!can_open(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_ending_and_follows_windows() {
+        let pdf = |stem| renamed("report.pdf", stem);
+        assert_eq!(pdf("March.final").as_deref(), Some("March.final.pdf"));
+        assert_eq!(pdf("a.exe").as_deref(), Some("a.exe.pdf"));
+        for stem in [
+            "", " a", "a/b", "..\\a", "a:b", "a?", "a\"b", "a\n", "CON", "nul", "com1",
+        ] {
+            assert_eq!(pdf(stem), None, "{stem:?}");
+        }
+        assert_eq!(pdf(&"x".repeat(LONGEST)), None);
+        assert_eq!(renamed("README", "NOTES").as_deref(), Some("NOTES"));
+        for stem in ["run.exe", "a.", "a "] {
+            assert_eq!(renamed("README", stem), None, "{stem:?}");
         }
     }
 

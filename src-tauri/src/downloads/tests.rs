@@ -734,6 +734,7 @@ fn closing_warns_only_about_what_cannot_be_resumed() {
 fn updates_have_the_shape_in_the_contract() {
     let download = Download {
         video: None,
+        can_open: false,
         id: "1".into(),
         name: "a".into(),
         host: "h".into(),
@@ -752,7 +753,7 @@ fn updates_have_the_shape_in_the_contract() {
         serde_json::json!({ "type": "list", "downloads": [{
             "id": "1", "name": "a", "host": "h", "totalBytes": null,
             "receivedBytes": 2, "canResume": true, "pieces": null,
-            "video": null,
+            "video": null, "canOpen": false,
             "state": { "status": "finished", "finishedAt": 3 },
         }] })
     );
@@ -2071,5 +2072,73 @@ fn a_page_that_refuses_grab_is_still_offered_to_the_helper() {
         }
         assert_eq!(videos.lookups.load(Ordering::SeqCst), asked);
         core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_finished_file_can_be_renamed_and_opened_if_it_is_harmless() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        start(&core, server.link("song.mp3")).await;
+        let done = finished(&core).await;
+        assert!(done.can_open);
+        let id = done.id;
+        assert_eq!(
+            core.file_to_open(id.clone()).await.unwrap(),
+            folder.path.join("song.mp3")
+        );
+        fs::write(folder.path.join("taken.mp3"), "theirs").unwrap();
+
+        let rename = async |stem: &str| core.rename(id.clone(), stem.to_string()).await;
+        assert_eq!(rename("taken").await, Err(GrabError::NameTaken));
+        assert_eq!(rename("a:b").await, Err(GrabError::NameNotAllowed));
+        assert_eq!(rename("song").await, Ok(()));
+        assert_eq!(rename("My song").await, Ok(()));
+        assert_eq!(list(&core).await[0].name, "My song.mp3");
+        assert_eq!(folder.names(), ["My song.mp3", "taken.mp3"]);
+
+        fs::remove_file(folder.path.join("My song.mp3")).unwrap();
+        assert_eq!(rename("again").await, Err(GrabError::FileMissing));
+        assert_eq!(
+            core.file_to_open(id.clone()).await,
+            Err(GrabError::FileMissing)
+        );
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_program_is_not_opened() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        start(&core, server.link("setup.exe")).await;
+        let done = finished(&core).await;
+        assert!(!done.can_open);
+        let refused = core.file_to_open(done.id).await;
+        assert_eq!(refused, Err(GrabError::OutOfDate));
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_crash_in_the_middle_of_a_rename_is_put_right() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let first = core(&folder);
+        start(&first, server.link("a.txt")).await;
+        let id = finished(&first).await.id;
+        first.crash().await;
+
+        // The file has moved, and the list has not been told yet.
+        let store = Store::open(&folder.database()).unwrap();
+        store.set_renaming(Some((&id, "b.txt"))).unwrap();
+        fs::rename(folder.path.join("a.txt"), folder.path.join("b.txt")).unwrap();
+
+        let next = core(&folder);
+        assert_eq!(list(&next).await[0].name, "b.txt");
+        assert_eq!(store.renaming().unwrap(), None);
+        next.shutdown().await;
     });
 }

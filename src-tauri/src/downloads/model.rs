@@ -16,6 +16,8 @@ pub struct Download {
     pub pieces: Option<Vec<bool>>,
     /// `None` for an ordinary file.
     pub video: Option<Chosen>,
+    /// A finished file that `open_download` will open.
+    pub can_open: bool,
     pub state: DownloadState,
 }
 
