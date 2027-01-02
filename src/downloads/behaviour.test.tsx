@@ -25,9 +25,11 @@ describe("keyboard", () => {
     await user.tab();
     expect(document.activeElement).toBe(button("Add"));
     await user.tab();
-    expect(focused()).toBe("Pause: survey-photos-2026.zip");
+    // The newest download is on top.
+    const newest = "regional-transport-model-input";
+    expect(focused()).toContain(`Retry: ${newest}`);
     await user.tab();
-    expect(focused()).toBe("Cancel: survey-photos-2026.zip");
+    expect(focused()).toContain(`Remove: ${newest}`);
   });
 
   test("closing a dialog gives the focus back", async () => {
@@ -254,8 +256,9 @@ describe("rules", () => {
         },
       ],
     });
+    const row = rows().find((r) => r.textContent?.includes(photos?.name ?? ""));
     expect(
-      screen.getAllByRole("progressbar")[0]?.getAttribute("aria-valuenow"),
+      row?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"),
     ).toBe("99");
   });
 
@@ -265,7 +268,7 @@ describe("rules", () => {
       screen
         .getAllByRole("progressbar")
         .map((bar) => bar.getAttribute("aria-valuenow")),
-    ).toEqual(["37", "71", "22", null, "0", "0"]);
+    ).toEqual([null, "22", "71", "37", "0", "0"]);
   });
 
   test("Retry starts from zero when the server cannot resume", async () => {
