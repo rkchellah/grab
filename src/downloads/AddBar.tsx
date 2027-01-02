@@ -43,14 +43,14 @@ export function AddBar({
         else box.current?.focus();
       }}
     >
-      <div className="flex h-9 min-w-0 max-w-[640px] flex-1 items-center gap-2 rounded-md border border-edge bg-panel pr-1.5 pl-3 text-soft focus-within:border-accent focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-1 hover:border-soft max-[800px]:max-w-none">
+      <div className="field flex h-9 min-w-0 max-w-[640px] flex-1 items-center gap-2 rounded border border-edge bg-panel pr-1.5 pl-3 text-soft hover:border-soft max-[800px]:max-w-none">
         <Icon name="link" />
         <input
           ref={box}
           type="url"
           aria-label="Link to download"
           placeholder="Paste a link to a video or a file"
-          className="min-w-0 flex-1 self-stretch bg-transparent text-ink outline-none"
+          className="min-w-0 flex-1 self-stretch bg-transparent text-ink outline-none focus-visible:outline-none"
           value={link.text}
           onChange={(event) =>
             onChange({ text: event.target.value, copied: false })

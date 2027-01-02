@@ -76,9 +76,31 @@
     cursor: pointer;
   }
 
+  /* The keyboard's sign on buttons and rows: one line, in the text's colour. */
   :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--ink);
+  }
+}
+
+/* A box for typing, as Windows 11 draws it: no ring, only its bottom edge
+   becomes a 2px line, inside the box. The shadow is the second pixel, so that
+   nothing moves. Outside the layers, to beat the border's own colour. */
+.field:has(input:focus),
+input.field:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+.field:has(input[aria-invalid="true"]),
+input.field[aria-invalid="true"] {
+  border-bottom-color: var(--bad);
+  box-shadow: inset 0 -1px 0 var(--bad);
+}
+/* High contrast drops shadows, so there the keyboard keeps an outline. */
+@media (forced-colors: active) {
+  .field:has(input:focus),
+  input.field:focus {
+    outline: 2px solid Highlight;
   }
 }
 

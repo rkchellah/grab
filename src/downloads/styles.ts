@@ -1,6 +1,6 @@
 // Class names used by more than one component.
 const button =
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] border disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded border disabled:opacity-50";
 const size = "px-3.5 py-1.5";
 const plain = "border-edge bg-raised enabled:hover:bg-hover";
 const main =
@@ -9,8 +9,8 @@ const main =
 export const plainButton = `${button} ${size} ${plain}`;
 export const mainButton = `${button} ${size} ${main}`;
 export const dangerButton = `${button} ${size} border-bad bg-bad font-semibold text-panel hover:underline`;
-// Beside the link box, which is lower than an ordinary button.
-export const barButton = `${button} ${main} h-9 rounded-md px-5`;
+// Beside the link box and as high. Plain: green is for Download alone.
+export const barButton = `${button} ${plain} h-9 px-5`;
 // The one action in a row that is most likely wanted.
 export const rowButton = `${button} ${plain} min-w-[92px] px-3 py-1`;
 
@@ -19,4 +19,5 @@ export const quietButton =
 export const iconButton =
   "grid shrink-0 place-items-center rounded text-soft hover:bg-hover hover:text-ink";
 
-export const textBox = "min-w-0 rounded-[5px] border bg-panel px-2.5";
+export const textBox =
+  "field min-w-0 rounded border border-edge bg-panel px-2.5";

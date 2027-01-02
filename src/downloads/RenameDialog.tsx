@@ -66,7 +66,7 @@ export function RenameDialog({
           aria-label="New name"
           aria-invalid={problem !== ""}
           aria-describedby={problem ? errorId : undefined}
-          className={`${textBox} flex-1 py-[7px] ${problem ? "border-bad" : "border-edge"}`}
+          className={`${textBox} flex-1 py-[7px]`}
           value={name}
           onFocus={(event) => event.target.select()}
           onChange={(event) => {

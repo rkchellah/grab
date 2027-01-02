@@ -207,7 +207,7 @@ export function AddDialog({
             value={link}
             aria-invalid={bad}
             aria-describedby={bad ? errorId : undefined}
-            className={`${textBox} w-full py-[7px] ${bad ? "border-bad" : "border-edge"}`}
+            className={`${textBox} w-full py-[7px]`}
             onPaste={() => {
               pasted.current = true;
             }}

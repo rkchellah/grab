@@ -69,7 +69,7 @@ export function VideoFound({
         {video.choices.map((option) => (
           <label
             key={option.choice}
-            className="flex cursor-pointer items-center gap-2.5 rounded-[5px] border border-line px-3 py-[7px] has-checked:border-ink has-checked:bg-hover has-checked:font-semibold"
+            className="flex cursor-pointer items-center gap-2.5 rounded border border-line px-3 py-[7px] has-checked:border-ink has-checked:bg-hover has-checked:font-semibold"
           >
             <input
               type="radio"
