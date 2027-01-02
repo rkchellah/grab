@@ -81,6 +81,28 @@ impl Core {
         })
     }
 
+    /// For other verticals' tests: a list with no video helper.
+    #[cfg(test)]
+    pub(crate) fn without_helpers(folder: &Path, database: &Path) -> Core {
+        struct NoVideos;
+        impl VideoHelper for NoVideos {
+            fn remembered(&self, _: &str) -> Option<Found> {
+                None
+            }
+            fn look_up(self: Arc<Self>, _: String) -> Boxed<Result<Found, GrabError>> {
+                Box::pin(async { Err(GrabError::VideoHelper) })
+            }
+            fn download(self: Arc<Self>, _: Request, _: Shared) -> Boxed<Result<(), GrabError>> {
+                Box::pin(async { Err(GrabError::VideoHelper) })
+            }
+        }
+        let none = folder.join("none.exe");
+        match Core::new(none, folder.to_path_buf(), database, Arc::new(NoVideos)) {
+            Ok(core) => core,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+
     async fn ask<T>(
         &self,
         message: impl FnOnce(oneshot::Sender<Result<T, GrabError>>) -> Message,
@@ -192,6 +214,36 @@ impl Core {
 
     async fn copied(&self, text: String) {
         let _ = self.ask(|reply| Message::Copied(text, reply)).await;
+    }
+
+    /// Gives the screens a link to offer in the add dialog, also if they are
+    /// not listening yet.
+    pub(crate) async fn offer_from_chrome(&self, link: String) -> Result<(), GrabError> {
+        link::parse(&link)?;
+        self.ask(|reply| Message::FromChrome(link, reply)).await
+    }
+
+    /// Takes over a download from Chrome, if Grab would get the same file: one
+    /// of the `size` Chrome saw, when it saw one, and never a web page. Returns
+    /// once it is on the list and saved.
+    pub(crate) async fn catch(
+        &self,
+        link: String,
+        name: Option<String>,
+        size: Option<u64>,
+    ) -> Result<(), GrabError> {
+        let mut facts = match link::check_new(&self.client, &link).await? {
+            Target::File(facts) => *facts,
+            Target::Page { refused } => return Err(refused.unwrap_or(GrabError::FileChanged)),
+        };
+        if size.is_some() && facts.total != size {
+            return Err(GrabError::FileChanged);
+        }
+        if let Some(name) = name {
+            facts.name = name::clean(&name);
+        }
+        self.ask(|reply| Message::Catch(link, Box::new(facts), reply))
+            .await
     }
 
     async fn file_to_open(&self, id: String) -> Result<PathBuf, GrabError> {

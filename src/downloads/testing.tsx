@@ -6,22 +6,6 @@ import type { Backend, Download, Update } from "./contract";
 import { DownloadsScreen } from "./DownloadsScreen";
 import { createFakeBackend, type FakeBackend } from "./fake";
 
-// jsdom has <dialog> but not these two methods. Real focus trapping is the
-// browser's job, and is checked there. Handing focus back is copied here, so a
-// dialog that closes too late fails a test.
-const openers = new WeakMap<HTMLDialogElement, Element | null>();
-Object.assign(HTMLDialogElement.prototype, {
-  showModal(this: HTMLDialogElement) {
-    openers.set(this, document.activeElement);
-    this.open = true;
-  },
-  close(this: HTMLDialogElement) {
-    this.open = false;
-    const opener = openers.get(this);
-    if (this.isConnected && opener instanceof HTMLElement) opener.focus();
-  },
-});
-
 afterEach(cleanup);
 
 export function show(scene: string, change: Partial<Backend> = {}) {

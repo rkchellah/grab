@@ -1,5 +1,5 @@
+import { mainButton } from "../shared";
 import { Pieces } from "./Pieces";
-import { mainButton } from "./styles";
 
 const page =
   "grid h-full place-content-center justify-items-center gap-2 px-5 pt-5 pb-[60px] text-center";

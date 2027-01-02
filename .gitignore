@@ -6,6 +6,7 @@ docs/
 
 node_modules/
 dist/
+dist-extension/
 target/
 
 # Written by tauri-build on every build

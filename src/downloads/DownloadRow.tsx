@@ -1,3 +1,4 @@
+import { iconButton, quietButton, rowButton } from "../shared";
 import type { Download } from "./contract";
 import {
   formatFinished,
@@ -7,7 +8,6 @@ import {
 } from "./format";
 import { Icon, type IconName } from "./Icon";
 import { Pieces, Sweep } from "./Pieces";
-import { iconButton, quietButton, rowButton } from "./styles";
 import { failureText } from "./wording";
 
 export type RowActions = {

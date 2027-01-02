@@ -92,7 +92,9 @@ export type Update =
     }
   | { type: "closeBlocked"; downloads: BlockedDownload[] }
   // The clipboard held one link when the window came to the front.
-  | { type: "copiedLink"; link: string };
+  | { type: "copiedLink"; link: string }
+  // The Chrome extension sent a link: show the add dialog for it.
+  | { type: "fromChrome"; link: string };
 
 // One method per command. Each rejects with a GrabError.
 export type Backend = {

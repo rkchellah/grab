@@ -1,6 +1,6 @@
+import { quietButton } from "../shared";
 import type { Download } from "./contract";
 import { DownloadRow, type RowActions } from "./DownloadRow";
-import { quietButton } from "./styles";
 
 type Status = Download["state"]["status"];
 

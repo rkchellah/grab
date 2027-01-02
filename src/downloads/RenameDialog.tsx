@@ -1,9 +1,8 @@
 // Gives a finished file another name. Its ending stays, so that it cannot be
 // turned into another kind of file. Rust decides which names are allowed.
 import { useId, useState } from "react";
+import { Dialog, mainButton, plainButton, textBox } from "../shared";
 import type { Backend, Download } from "./contract";
-import { Dialog } from "./Dialog";
-import { mainButton, plainButton, textBox } from "./styles";
 import { linkErrorText, toGrabError } from "./wording";
 
 // The ending starts at the last dot, unless that dot comes first.

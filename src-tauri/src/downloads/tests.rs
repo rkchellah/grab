@@ -47,6 +47,8 @@ struct Served {
     late: Duration,
     /// Pause after each 32 KiB, to leave time to act on a running download.
     slow: Duration,
+    /// Keep back the end of the file, so that it cannot finish yet.
+    hold_end: bool,
 }
 
 struct Server {
@@ -71,6 +73,7 @@ impl Server {
             late: Duration::ZERO,
             kind: None,
             slow: Duration::ZERO,
+            hold_end: false,
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -198,7 +201,12 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     if now.cut == Cut::Chunked {
         let _ = write!(stream, "{end:x}\r\n");
     }
+    let mut sent = first;
     for piece in part[..end].chunks(32 * 1024) {
+        sent += piece.len();
+        while sent == size && size > 1 && served.lock().unwrap().hold_end {
+            thread::sleep(Duration::from_millis(10));
+        }
         if stream.write_all(piece).is_err() {
             return;
         }
@@ -911,15 +919,8 @@ fn deny_new_files(folder: &Folder, deny: bool) {
 fn retry_after_a_blocked_folder_keeps_the_downloaded_file() {
     block_on(async {
         let (server, folder) = (Server::new(2 * MIB), Folder::new());
-        server.set(|s| s.slow = Duration::from_millis(60));
         let core = core(&folder);
-        start(&core, server.link("a.bin")).await;
-        let id = part_way(&core).await.id;
-
-        deny_new_files(&folder, true);
-        let (_, error) = failed(&core).await;
-        deny_new_files(&folder, false);
-        assert_eq!(error, GrabError::CannotWrite);
+        let id = downloaded_but_unnamed(&core, &server, &folder).await;
         assert!(part_of(&folder) == *server.body(), "not all downloaded");
 
         server.asked.lock().unwrap().clear();
@@ -1002,10 +1003,12 @@ fn a_failed_start_still_reports_what_aria2_took_with_it() {
 
 /// Downloads all of `a.bin` into a folder that then refuses to take its name.
 async fn downloaded_but_unnamed(core: &Core, server: &Server, folder: &Folder) -> String {
-    server.set(|s| s.slow = Duration::from_millis(60));
+    // The file must not be complete before the folder refuses it (BUG-0012).
+    server.set(|s| s.hold_end = true);
     start(core, server.link("a.bin")).await;
     let id = part_way(core).await.id;
     deny_new_files(folder, true);
+    server.set(|s| s.hold_end = false);
     let (_, error) = failed(core).await;
     deny_new_files(folder, false);
     assert_eq!(error, GrabError::CannotWrite);
@@ -2173,6 +2176,67 @@ fn a_copied_link_reaches_the_screens_once() {
             serde_json::to_value(shape).unwrap(),
             serde_json::json!({ "type": "copiedLink", "link": "l" })
         );
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_caught_download_starts_only_if_it_is_the_same_file() {
+    block_on(async {
+        let (server, folder) = (Server::new(1000), Folder::new());
+        let core = core(&folder);
+        let catch = async |name: Option<&str>, size| {
+            let name = name.map(str::to_string);
+            core.catch(server.link("file.bin"), name, size).await
+        };
+
+        assert_eq!(catch(None, Some(999)).await, Err(GrabError::FileChanged));
+        server.set(|s| s.kind = Some("text/html"));
+        assert_eq!(catch(None, None).await, Err(GrabError::FileChanged));
+        server.set(|s| (s.kind, s.status) = (None, 403));
+        assert_eq!(catch(None, None).await, Err(GrabError::AccessDenied));
+        assert!(list(&core).await.is_empty());
+
+        server.set(|s| s.status = 200);
+        assert_eq!(catch(Some("../up/name.zip"), Some(1000)).await, Ok(()));
+        let done = finished(&core).await;
+        assert_eq!(done.name, "name.zip");
+        assert_eq!(folder.names(), ["name.zip"]);
+        core.shutdown().await;
+    });
+}
+
+#[test]
+fn a_link_from_chrome_waits_for_the_screens() {
+    block_on(async {
+        let folder = Folder::new();
+        let core = core(&folder);
+        assert_eq!(
+            core.offer_from_chrome("file:///c:/x".to_string()).await,
+            Err(GrabError::InvalidLink)
+        );
+        core.offer_from_chrome("https://a.test/early".to_string())
+            .await
+            .unwrap();
+
+        let (send, receive) = mpsc::channel();
+        let watch = || {
+            let send = send.clone();
+            Box::new(move |update| {
+                if let Update::FromChrome { link } = update {
+                    let _ = send.send(link);
+                }
+            })
+        };
+        core.watch(watch()).await.unwrap();
+        core.offer_from_chrome("https://a.test/later".to_string())
+            .await
+            .unwrap();
+        // A screen that reloads is not given an old link again.
+        core.watch(watch()).await.unwrap();
+
+        let sent: Vec<String> = receive.try_iter().collect();
+        assert_eq!(sent, ["https://a.test/early", "https://a.test/later"]);
         core.shutdown().await;
     });
 }

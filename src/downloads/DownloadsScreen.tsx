@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { AddBar, NO_LINK } from "./AddBar";
 import { AddDialog } from "./AddDialog";
 import { BottomStrip } from "./BottomStrip";
@@ -14,12 +14,19 @@ import { useDownloads } from "./useDownloads";
 import { useNearbyFocus } from "./useNearbyFocus";
 
 type Open =
-  | { kind: "add"; link: string }
+  // `turn` tells two links from Chrome apart, so each gets a dialog of its own.
+  | { kind: "add"; link: string; turn?: number }
   | { kind: "remove"; id: string }
   | { kind: "rename"; id: string }
   | null;
 
-export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
+export function DownloadsScreen({
+  backend: given,
+  corner,
+}: {
+  backend?: Backend;
+  corner?: ReactNode;
+}) {
   const [backend] = useState(() => given ?? createBackend());
   const view = useDownloads(backend);
   const nearby = useNearbyFocus();
@@ -27,6 +34,11 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
 
   const [folder, setFolder] = useState("");
   const close = () => setOpen(null);
+
+  // A link sent from Chrome takes the place of whatever dialog is open.
+  useEffect(() => {
+    if (view.sent) setOpen({ kind: "add", ...view.sent });
+  }, [view.sent]);
 
   // Asked again after a dialog, where the folder can be changed.
   useEffect(() => {
@@ -92,10 +104,16 @@ export function DownloadsScreen({ backend: given }: { backend?: Backend }) {
         onUndo={view.undoClear}
       />
       {view.screen === "list" && (
-        <Summary downloads={view.downloads} folder={folder} />
+        <Summary downloads={view.downloads} folder={folder} corner={corner} />
       )}
       {open?.kind === "add" && (
-        <AddDialog backend={backend} link={open.link} onDismiss={close} />
+        <AddDialog
+          key={open.turn ?? 0}
+          backend={backend}
+          link={open.link}
+          note={open.turn ? "Sent from Chrome." : undefined}
+          onDismiss={close}
+        />
       )}
       {renamed && (
         <RenameDialog backend={backend} download={renamed} onDismiss={close} />
