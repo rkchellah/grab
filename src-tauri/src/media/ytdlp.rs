@@ -204,6 +204,8 @@ fn reason(line: &str) -> GrabError {
     } else if says(&[
         "private video",
         "video unavailable",
+        // A video that does not exist, seen with yt-dlp 2026.12.12.
+        "video is unavailable",
         "has been removed",
         "video is not available",
         "video not available",
@@ -273,6 +275,10 @@ mod tests {
             (
                 "ERROR: [x] x: This video is only available for registered users",
                 GrabError::SignInNeeded,
+            ),
+            (
+                "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable",
+                GrabError::VideoGone,
             ),
             (
                 "ERROR: Unsupported URL: https://example.org/",
