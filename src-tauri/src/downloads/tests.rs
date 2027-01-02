@@ -1460,21 +1460,28 @@ fn killing_the_process_part_way_loses_nothing() {
         .env("GRAB_CRASH_LINK", &server.address)
         .env("GRAB_CRASH_FOLDER", &folder.path)
         .env("GRAB_CRASH_DATABASE", folder.database())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
 
     // Wait for the regular save of the bytes received, then kill it.
     let start = Instant::now();
     loop {
-        assert!(
-            start.elapsed() < Duration::from_secs(40),
-            "nothing was saved"
-        );
-        let records = Store::open(&folder.database()).and_then(|store| store.load());
-        let progressed = records.is_ok_and(|r| r.len() == 5 && r[0].received > 0);
-        if progressed && note.is_file() {
+        let ended = child.try_wait().unwrap().is_some();
+        // The child writes the note once all five are on the list. Before that
+        // the database is the child's alone to set up: opening it here too, both
+        // could create the tables, and the child's open then fails (BUG-0013).
+        if note.is_file() && saved(&folder).first().is_some_and(|r| r.received > 0) {
             break;
+        }
+        if ended || start.elapsed() >= Duration::from_secs(40) {
+            let _ = child.kill();
+            // What the child's test printed, such as why it failed.
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "nothing was saved (child ended by itself: {ended})\n{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
         }
         thread::sleep(Duration::from_millis(200));
     }
