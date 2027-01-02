@@ -61,7 +61,7 @@ const LIVE = "This video is live. Grab cannot download live video.";
 const NAME_TAKEN =
   "There is already a file with this name in the folder. Choose another name.";
 const NAME_NOT_ALLOWED =
-  'Windows does not allow this name. It cannot have any of \\ / : * ? " < > | in it.';
+  'Windows does not allow this name. Choose another, without any of \\ / : * ? " < > |.';
 
 /** Shown under the link field, and for anything else in the add dialog. */
 export function linkErrorText(error: GrabError): string {

@@ -225,6 +225,19 @@ describe("dialogs", () => {
   });
 });
 
+// jsdom draws nothing, so this holds the classes that BUG-0011 was missing.
+test("progress parts keep their colours in high contrast", () => {
+  show("together");
+  const parts = [...document.querySelectorAll("[data-arrived]")];
+  expect(parts.length).toBeGreaterThan(0);
+  for (const part of parts)
+    expect(part.className).toContain(
+      part.getAttribute("data-arrived") === "true"
+        ? "forced-colors:bg-[CanvasText]"
+        : "forced-colors:bg-[GrayText]",
+    );
+});
+
 describe("rename", () => {
   const field = () =>
     screen.getByRole("textbox", { name: "New name" }) as HTMLInputElement;
