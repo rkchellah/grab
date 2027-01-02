@@ -112,3 +112,33 @@ test("the YouTube switch stays off when Chrome says no", async () => {
   expect(text()).toContain("the YouTube sign-in stays off");
   expect(store.signin).toBeUndefined();
 });
+
+test.each([
+  ["catching", toggle, "downloads stay in Chrome", false],
+  ["the sign-in", youtube, "the YouTube sign-in stays off", true],
+])(
+  "%s says so when Chrome cannot ask, which is not a no",
+  async (_, which, refusal, warns) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { user, chrome, store } = show();
+    chrome.permissions.request.mockRejectedValueOnce(new Error("made-up"));
+    await user.click(which());
+    if (warns)
+      await user.click(screen.getByRole("button", { name: "Turn on" }));
+    expect(which().checked).toBe(false);
+    expect(text()).toContain("Chrome could not ask for permission.");
+    expect(text()).not.toContain(refusal);
+    expect(log).toHaveBeenCalledWith("made-up");
+    expect(store).not.toHaveProperty(warns ? "signin" : "catch");
+    log.mockRestore();
+  },
+);
+
+test("catching stays off when Chrome says no", async () => {
+  const { user, store } = show({ granted: false });
+  await user.click(toggle());
+  expect(toggle().checked).toBe(false);
+  expect(text()).toContain("downloads stay in Chrome");
+  expect(text()).not.toContain("could not ask");
+  expect(store.catch).toBeUndefined();
+});

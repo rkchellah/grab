@@ -11,8 +11,26 @@ const DOWNLOADS = { permissions: ["downloads"] };
 const REFUSED = "Chrome did not give permission, so downloads stay in Chrome.";
 const NO_SIGN_IN =
   "Chrome did not give permission, so the YouTube sign-in stays off.";
+// A rejection is not a "no". One known way to get it is a popup newer than the
+// manifest Chrome loaded, which a reload of the extension puts right.
+const COULD_NOT_ASK =
+  "Chrome could not ask for permission. Open chrome://extensions, click the round arrow on Grab, then try again.";
 
 type Link = "checking" | "connected" | "apart";
+
+/** Null if Chrome could not ask. Must be called inside a click. */
+async function request(
+  wanted: Parameters<typeof chrome.permissions.request>[0],
+) {
+  try {
+    return await chrome.permissions.request(wanted);
+  } catch (error) {
+    // Chrome's words about the permissions we name: nothing of the user's.
+    // biome-ignore lint/suspicious/noConsole: the only trace of why Chrome could not ask.
+    console.error(error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 export function Popup() {
   const [link, setLink] = useState<Link>("checking");
@@ -68,13 +86,11 @@ export function Popup() {
       return;
     }
     // Asked first, with no wait before it: Chrome allows it only in the click.
-    const given = await chrome.permissions
-      .request(DOWNLOADS)
-      .catch(() => false);
+    const given = await request(DOWNLOADS);
     if (given) await chrome.storage.local.set({ catch: true });
     else {
       setOn(false);
-      setProblem(REFUSED);
+      setProblem(given === null ? COULD_NOT_ASK : REFUSED);
     }
   }
 
@@ -88,12 +104,12 @@ export function Popup() {
 
   async function turnOn() {
     // Asked first, with no wait before it: Chrome allows it only in the click.
-    const asked = chrome.permissions.request(SIGN_IN).catch(() => false);
+    const asked = request(SIGN_IN);
     setWarning(false);
     const given = await asked;
     if (given) await chrome.storage.local.set({ signin: true });
-    else setProblem(NO_SIGN_IN);
-    setSignin(given);
+    else setProblem(given === null ? COULD_NOT_ASK : NO_SIGN_IN);
+    setSignin(given === true);
   }
 
   const apart = link === "apart";
