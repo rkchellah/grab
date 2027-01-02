@@ -91,6 +91,10 @@ pub enum Update {
     CopiedLink {
         link: String,
     },
+    /// A link the extension's button or menu sent: open the add dialog with it.
+    FromChrome {
+        link: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

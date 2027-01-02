@@ -52,6 +52,8 @@ pub enum Message {
     UndoClear(Reply<()>),
     ClearFinished(Reply<()>),
     Copied(String, Reply<()>),
+    FromChrome(String, Reply<()>),
+    Catch(String, Box<Facts>, Reply<()>),
     FileToShow(String, Reply<PathBuf>),
     FileToOpen(String, Reply<PathBuf>),
     Rename(String, String, Reply<()>),
@@ -285,6 +287,8 @@ pub struct Manager {
     sink: Option<Sink>,
     /// The last copied link given to the screens. Held in memory only.
     last_copied: Option<String>,
+    /// A link from Chrome that no screen has been told of yet.
+    from_chrome: Option<String>,
     jobs: Vec<Job>,
     checks: VecDeque<Check>,
     store: Store,
@@ -314,6 +318,7 @@ impl Manager {
             helper,
             sink: None,
             last_copied: None,
+            from_chrome: None,
             jobs,
             checks: VecDeque::new(),
             store,
@@ -401,6 +406,9 @@ impl Manager {
             Message::Watch(sink, reply) => {
                 self.sink = Some(sink);
                 self.send_list();
+                if let Some(link) = self.from_chrome.take() {
+                    self.emit(Update::FromChrome { link });
+                }
                 let _ = reply.send(Ok(()));
             }
             Message::Folder(reply) => {
@@ -456,6 +464,17 @@ impl Manager {
             Message::Copied(text, reply) => {
                 self.copied(&text);
                 let _ = reply.send(Ok(()));
+            }
+            Message::FromChrome(link, reply) => {
+                // Kept while Grab is still starting and no screen listens.
+                match self.sink {
+                    Some(_) => self.emit(Update::FromChrome { link }),
+                    None => self.from_chrome = Some(link),
+                }
+                let _ = reply.send(Ok(()));
+            }
+            Message::Catch(link, facts, reply) => {
+                let _ = reply.send(self.catch(link, *facts).await);
             }
             Message::FileToOpen(id, reply) => {
                 let _ = reply.send(self.file_to_open(&id));
@@ -539,6 +558,12 @@ impl Manager {
             video,
         });
         Ok(check)
+    }
+
+    /// Adds a file Chrome was about to download, to start at once.
+    async fn catch(&mut self, link: String, facts: Facts) -> Result<(), GrabError> {
+        let check = self.store_check(link, facts, None)?;
+        self.add(&check.check_id, None).await
     }
 
     async fn add(&mut self, check_id: &str, choice: Option<Choice>) -> Result<(), GrabError> {
