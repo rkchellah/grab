@@ -1,6 +1,7 @@
 //! The download list, and ordinary files downloaded through aria2. Videos are
 //! fetched by a [`VideoHelper`], which `media` provides.
 
+mod activity;
 mod aria2;
 pub mod commands;
 mod control;
@@ -23,6 +24,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
+pub use activity::{News, Overall};
 use reqwest::Client;
 use tokio::sync::{mpsc, oneshot};
 
@@ -125,6 +127,12 @@ impl Core {
         answer.await.map_err(gone)?
     }
 
+    /// Tells `hear` from now on how the downloads are getting on, and when one
+    /// ends. It has no say in them.
+    pub(crate) async fn report_to(&self, hear: activity::Hear) -> Result<(), GrabError> {
+        self.ask(|reply| Message::Report(hear, reply)).await
+    }
+
     pub(crate) async fn watch(&self, sink: Sink) -> Result<(), GrabError> {
         self.ask(|reply| Message::Watch(sink, reply)).await
     }
@@ -205,7 +213,13 @@ impl Core {
     }
 
     pub(crate) async fn add(&self, check: String, choice: Option<Choice>) -> Result<(), GrabError> {
-        self.ask(|reply| Message::Add(check, choice, reply)).await
+        let taken = self.ask(|reply| Message::Add(check, choice, reply)).await?;
+        // The download has the cookies now, so the link Chrome sent need not.
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.as_ref().map(|(_, sign_in)| sign_in) == taken.as_ref() {
+            *sent = None;
+        }
+        Ok(())
     }
 
     pub(crate) async fn pause(&self, id: String) -> Result<(), GrabError> {

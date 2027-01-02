@@ -1,0 +1,26 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "rkchellah",
+    "resources": {
+      "binaries/aria2c.exe": "aria2c.exe",
+      "binaries/yt-dlp.exe": "yt-dlp.exe",
+      "binaries/ffmpeg.exe": "ffmpeg.exe",
+      "binaries/deno.exe": "deno.exe",
+      "binaries/COPYING": "COPYING",
+      "binaries/yt-dlp-LICENSE.txt": "yt-dlp-LICENSE.txt",
+      "binaries/yt-dlp-THIRD_PARTY_LICENSES.txt": "yt-dlp-THIRD_PARTY_LICENSES.txt",
+      "binaries/ffmpeg-LICENSE.txt": "ffmpeg-LICENSE.txt",
+      "binaries/deno-LICENSE.md": "deno-LICENSE.md",
+      "../dist-extension/": "extension/"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
+}

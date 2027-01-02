@@ -48,7 +48,9 @@ test("says what to do when Chrome cannot reach Grab", async () => {
 
 test("a page that is not on the web cannot be sent", async () => {
   const fake = fakeChrome();
-  fake.chrome.tabs.query.mockResolvedValue([{ url: "chrome://settings" }]);
+  fake.chrome.tabs.query.mockResolvedValue([
+    { id: 7, url: "chrome://settings" },
+  ]);
   vi.stubGlobal("chrome", fake.chrome);
   render(<Popup />);
   await screen.findByText(/This page cannot be sent/);
@@ -141,4 +143,14 @@ test("catching stays off when Chrome says no", async () => {
   expect(text()).toContain("downloads stay in Chrome");
   expect(text()).not.toContain("could not ask");
   expect(store.catch).toBeUndefined();
+});
+
+test("opening the popup takes down the OK", async () => {
+  const fake = fakeChrome();
+  await fake.chrome.action.setBadgeText({ text: "OK" });
+  vi.stubGlobal("chrome", fake.chrome);
+  render(<Popup />);
+  await vi.waitFor(async () =>
+    expect(await fake.chrome.action.getBadgeText({})).toBe(""),
+  );
 });

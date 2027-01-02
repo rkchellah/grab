@@ -343,7 +343,7 @@ export function createFakeBackend(scene = "together"): FakeBackend {
         ({ source, video: found } = lookUp(url));
       }
       const taken = source === REPORT;
-      const name = taken ? "annual-report-2026.1.pdf" : source.name;
+      const name = taken ? "annual-report-2026 (1).pdf" : source.name;
       checked = queued({ ...source, name, host: url.host });
       offered = found;
       return Promise.resolve({

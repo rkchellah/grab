@@ -13,6 +13,21 @@ export const sendProblem: Record<Exclude<Answer, "ok">, string> = {
   newerVersion: "Grab is older than this extension. Update Grab.",
 };
 
+// Grab's own time limit ends in "grabClosed" too, and it may still take the
+// link after that, so neither answer says it did not.
+const NO_ANSWER =
+  "No answer from Grab. Open it if it is closed, and look in its list before trying again.";
+
+/** The same for a file in the popup's list, which is sent with "catch". */
+export const fileProblem: typeof sendProblem = {
+  ...sendProblem,
+  unreachable: NO_ANSWER,
+  grabClosed: NO_ANSWER,
+  // One answer for all of these: Grab does not say which it was.
+  refused:
+    "Grab could not take this. It may be a web page, need a sign-in, or not answer.",
+};
+
 /** The same for the right-click menu, which also sends pictures. */
 export const menuProblems = {
   ...sendProblem,

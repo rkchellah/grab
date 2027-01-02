@@ -169,7 +169,7 @@ describe("dialogs", () => {
 
   test("same name", async () => {
     await addWith("https://docs.example.org/annual-report-2026.pdf");
-    expect(dialog().textContent).toContain("annual-report-2026.1.pdf");
+    expect(dialog().textContent).toContain("annual-report-2026 (1).pdf");
     expect(dialog().textContent).toContain(
       "You already have annual-report-2026.pdf in this folder",
     );

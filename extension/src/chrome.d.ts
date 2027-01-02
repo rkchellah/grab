@@ -17,6 +17,8 @@ type DownloadItem = {
   state: "in_progress" | "interrupted" | "complete";
   paused: boolean;
   canResume: boolean;
+  /** A DangerType. Typed loosely, as Chrome may add values. */
+  danger: string;
 };
 
 type Granted = { permissions?: string[]; origins?: string[] };
@@ -71,11 +73,21 @@ declare const chrome: {
   };
   action: {
     setBadgeText(details: { text: string }): Promise<void>;
+    getBadgeText(details: object): Promise<string>;
+    setBadgeBackgroundColor(details: { color: string }): Promise<void>;
+    setTitle(details: { title: string }): Promise<void>;
   };
   tabs: {
     query(query: {
       active: boolean;
       currentWindow: boolean;
-    }): Promise<{ url?: string }[]>;
+    }): Promise<{ id?: number; url?: string }[]>;
+  };
+  /** In the tab's main frame and an isolated world, both Chrome's defaults. */
+  scripting: {
+    executeScript(injection: {
+      target: { tabId: number };
+      func: () => unknown;
+    }): Promise<{ result?: unknown }[]>;
   };
 };

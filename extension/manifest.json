@@ -4,7 +4,13 @@
   "version": "0.1.0",
   "description": "Send links and downloads to Grab on this computer.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkSQz6F2kqwPskYhAP6nCTtdB8gaDX84nSqMxQcUwvzPGCSq7s8MXsvXmYCyv65Uzc7IUqk0Sd9XEKAfKOqg9keRDMhltTsjG7zPw1WTbWI9hJbsH6Yn1iBXiKcVEenOwuh74v9rDCw3QdqvDEN95kSxUA9J7lSOZfGLQP/2AgE+dODhAd6SL5dbSSjE993yQzCyTEHbNYl5peiyqschJuDB0CV4LZehAc7khuizwWkaXn05MtlxdYaNPCkpKlVKXAVFaHrafOcaAIBqrnKX2TaXy8YYIKNjNXWoeEWWe8jta58O7kv0Vmnr2IY4kUspP/tFUGG36MWVAkYQ7+jmnYwIDAQAB",
-  "permissions": ["nativeMessaging", "contextMenus", "activeTab", "storage"],
+  "permissions": [
+    "nativeMessaging",
+    "contextMenus",
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
   "optional_permissions": ["downloads", "cookies"],
   "optional_host_permissions": ["https://*.youtube.com/*"],
   "incognito": "not_allowed",

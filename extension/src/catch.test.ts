@@ -151,3 +151,65 @@ test("keeps the note while a download cannot be resumed", async () => {
   await recover();
   expect(held(store)).toEqual(["held:1"]);
 });
+
+const MARKED = [
+  "file",
+  "url",
+  "content",
+  "uncommon",
+  "host",
+  "unwanted",
+  "asyncScanning",
+  "passwordProtected",
+  "deepScannedSafe",
+  "a value Chrome adds later",
+];
+
+test.each(MARKED)("a download marked %s stays in Chrome", async (danger) => {
+  const { chrome, downloads, store } = setup({ items: [item({ danger })] });
+  await take(item({ danger }));
+  expect(downloads.pause).not.toHaveBeenCalled();
+  expect(downloads.cancel).not.toHaveBeenCalled();
+  expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+  expect(held(store)).toEqual([]);
+});
+
+test("one the user has accepted is caught", async () => {
+  const accepted = item({ danger: "accepted" });
+  const { list } = setup({ items: [accepted] });
+  await take(accepted);
+  expect(list.size).toBe(0);
+});
+
+test("a mark that came before Grab is asked keeps Grab out of it", async () => {
+  const { chrome, list, store } = setup({
+    items: [item({ danger: "content" })],
+  });
+  await take(item());
+  expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+  expect(list.get(1)?.paused).toBe(false);
+  expect(held(store)).toEqual([]);
+});
+
+test("a mark that comes while Grab is asked gives the download back", async () => {
+  const fake = setup({
+    reply: async () => {
+      const one = fake.list.get(1);
+      if (one) one.danger = "uncommon";
+      return { v: 1, type: "ok" };
+    },
+  });
+  await take(item());
+  expect(fake.downloads.cancel).not.toHaveBeenCalled();
+  expect(fake.downloads.erase).not.toHaveBeenCalled();
+  expect(fake.list.get(1)?.paused).toBe(false);
+  expect(held(fake.store)).toEqual([]);
+});
+
+test("Chrome keeps the download when it cannot say whether it is marked", async () => {
+  const { downloads, list } = setup();
+  downloads.search.mockRejectedValue(new Error("no"));
+  await take(item());
+  expect(downloads.cancel).not.toHaveBeenCalled();
+  expect(list.get(1)?.paused).toBe(false);
+});

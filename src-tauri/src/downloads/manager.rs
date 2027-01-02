@@ -12,6 +12,7 @@ use reqwest::Client;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout};
 
+use super::activity::{Activity, Hear, Seen};
 use super::aria2::{Aria2, Status};
 use super::link::{self, Facts};
 use super::model::{
@@ -39,6 +40,7 @@ type Reply<T> = oneshot::Sender<Result<T, GrabError>>;
 
 pub enum Message {
     Watch(Sink, Reply<()>),
+    Report(Hear, Reply<()>),
     Folder(Reply<PathBuf>),
     SetFolder(PathBuf, Reply<()>),
     Checked(
@@ -48,7 +50,8 @@ pub enum Message {
         Option<SignIn>,
         Reply<LinkCheck>,
     ),
-    Add(String, Option<Choice>, Reply<()>),
+    /// Replies with the sign-in the new download took with it.
+    Add(String, Option<Choice>, Reply<Option<SignIn>>),
     Pause(String, Reply<()>),
     Resume(String, Reply<()>),
     ResumeChecked(String, Result<Box<Facts>, GrabError>),
@@ -295,6 +298,8 @@ pub struct Manager {
     engine: Option<Aria2>,
     helper: Arc<dyn VideoHelper>,
     sink: Option<Sink>,
+    /// Who is told what is worth showing outside the window.
+    report: Option<(Hear, Activity)>,
     /// The last copied link given to the screens. Held in memory only.
     last_copied: Option<String>,
     /// A link from Chrome that no screen has been told of yet.
@@ -327,6 +332,7 @@ impl Manager {
             engine: None,
             helper,
             sink: None,
+            report: None,
             last_copied: None,
             from_chrome: None,
             jobs,
@@ -408,11 +414,24 @@ impl Manager {
                 next_save = Instant::now() + SAVE;
             }
             self.persist(bytes_too);
+            self.tell();
+        }
+    }
+
+    /// Says what has changed since the last turn of the loop.
+    fn tell(&mut self) {
+        if let Some((hear, activity)) = &mut self.report {
+            activity.look(seen(&self.jobs)).into_iter().for_each(hear);
         }
     }
 
     async fn handle(&mut self, message: Message) {
         match message {
+            Message::Report(hear, reply) => {
+                let activity = Activity::new(seen(&self.jobs));
+                self.report = Some((hear, activity));
+                let _ = reply.send(Ok(()));
+            }
             Message::Watch(sink, reply) => {
                 self.sink = Some(sink);
                 self.send_list();
@@ -575,10 +594,14 @@ impl Manager {
     /// Adds a file Chrome was about to download, to start at once.
     async fn catch(&mut self, link: String, facts: Facts) -> Result<(), GrabError> {
         let check = self.store_check(link, facts, None, None)?;
-        self.add(&check.check_id, None).await
+        self.add(&check.check_id, None).await.map(drop)
     }
 
-    async fn add(&mut self, check_id: &str, choice: Option<Choice>) -> Result<(), GrabError> {
+    async fn add(
+        &mut self,
+        check_id: &str,
+        choice: Option<Choice>,
+    ) -> Result<Option<SignIn>, GrabError> {
         let check = self
             .checks
             .iter()
@@ -610,6 +633,7 @@ impl Manager {
         }
 
         let last = self.jobs.iter().map(|job| job.position).max();
+        let taken = sign_in.clone();
         let job = Job {
             id: new_name(16)?,
             position: last.unwrap_or(0) + 1,
@@ -649,7 +673,7 @@ impl Manager {
         }
         self.checks.retain(|check| check.id != check_id);
         self.send_list();
-        Ok(())
+        Ok(taken)
     }
 
     /// Hands a job to aria2 and marks it as running.
@@ -1325,6 +1349,8 @@ impl Manager {
                 job.pieces = Some(pieces::all(true));
                 job.state = DownloadState::Finished { finished_at: now() };
                 job.link.clear();
+                // Nothing is asked for again, so the cookies are let go.
+                job.sign_in = None;
             }
             Err(error) => job.state = DownloadState::Failed { error },
         }
@@ -1397,6 +1423,17 @@ fn record(job: &mut Job, status: &Status) {
                 .map(|total| pieces::parts(&status.bitfield, total, status.piece_length));
         }
     }
+}
+
+/// The downloads the list shows, as `Activity` wants them.
+fn seen(jobs: &[Job]) -> impl Iterator<Item = Seen<'_>> {
+    jobs.iter().filter(|job| !job.cleared).map(|job| Seen {
+        id: &job.id,
+        name: &job.name,
+        state: &job.state,
+        received: job.received,
+        total: job.facts.total,
+    })
 }
 
 fn publish(job: &Job) -> Result<(String, u64), GrabError> {

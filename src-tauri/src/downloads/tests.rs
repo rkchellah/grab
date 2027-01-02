@@ -16,7 +16,7 @@ use super::manager::Message;
 use super::model::{Download, DownloadState, PauseReason, Update};
 use super::store::{Record, Store};
 use super::{Boxed, Choice, Core, Found, GrabError, Offer, Request, Shared, VideoHelper};
-use super::{Cookie, SignIn};
+use super::{Cookie, News, Overall, SignIn};
 use crate::shared::testing::Folder;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +50,8 @@ struct Served {
     slow: Duration,
     /// Keep back the end of the file, so that it cannot finish yet.
     hold_end: bool,
+    /// Set once a request names the page it came from.
+    referred: Arc<AtomicBool>,
 }
 
 struct Server {
@@ -75,6 +77,7 @@ impl Server {
             kind: None,
             slow: Duration::ZERO,
             hold_end: false,
+            referred: Arc::default(),
         }));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -126,6 +129,9 @@ fn answer(mut stream: TcpStream, served: &Mutex<Served>, asked: &Mutex<Vec<Strin
     asked.lock().unwrap().push(range.clone());
 
     let mut now = served.lock().unwrap().clone();
+    if request.contains("\r\nreferer:") {
+        now.referred.store(true, Ordering::SeqCst);
+    }
     if now.cut != Cut::Reset {
         let _ = stream.read_exact(&mut byte);
     }
@@ -493,6 +499,52 @@ fn refusals_and_bad_links_say_why() {
 }
 
 #[test]
+fn a_redirect_does_not_tell_the_next_site_the_link() {
+    block_on(async {
+        let server = Server::new(1000);
+        let client = super::link::client().unwrap();
+        let found = super::link::check_new(&client, &server.link("moved")).await;
+        assert!(found.is_ok());
+        // Both requests reached the server: the link, and where it led.
+        assert_eq!(server.asked.lock().unwrap().len(), 2);
+        let served = server.served.lock().unwrap();
+        assert!(!served.referred.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn a_download_reports_its_progress_and_its_end() {
+    block_on(async {
+        let (server, folder) = (Server::new(2 * MIB), Folder::new());
+        server.set(|s| s.slow = Duration::from_millis(40));
+        let core = core(&folder);
+        let (tell, heard) = mpsc::channel();
+        let hear = move |news| {
+            let _ = tell.send(news);
+        };
+        core.report_to(Box::new(hear)).await.unwrap();
+
+        start(&core, server.link("a.bin")).await;
+        finished(&core).await;
+        // The loop says it after the turn that finished the file.
+        core.save_folder().await.unwrap();
+
+        let news: Vec<News> = heard.try_iter().collect();
+        let ended = News::Ended {
+            name: "a.bin".into(),
+            failed: false,
+        };
+        assert_eq!(news.iter().filter(|news| **news == ended).count(), 1);
+        assert!(
+            news.iter()
+                .any(|news| matches!(news, News::Overall(Overall::Percent(1..100))))
+        );
+        assert_eq!(news.last(), Some(&News::Overall(Overall::Idle)));
+        core.shutdown().await;
+    });
+}
+
+#[test]
 fn a_hostile_name_stays_in_the_folder() {
     block_on(async {
         let (server, folder) = (Server::new(1000), Folder::new());
@@ -515,28 +567,31 @@ fn nothing_is_ever_overwritten() {
         let core = core(&folder);
 
         let check = start(&core, server.link("a.bin")).await;
-        assert_eq!(check.name, "a.1.bin");
+        assert_eq!(check.name, "a (1).bin");
         assert_eq!(check.taken_name.as_deref(), Some("a.bin"));
         // A second download of it must not share the first one's name.
-        assert_eq!(start(&core, server.link("a.bin")).await.name, "a.2.bin");
+        assert_eq!(start(&core, server.link("a.bin")).await.name, "a (2).bin");
         // A file that appears while downloading is left alone too.
-        fs::write(folder.path.join("a.1.bin"), "also mine").unwrap();
+        fs::write(folder.path.join("a (1).bin"), "also mine").unwrap();
 
         wait(&core, "both finished", |d| {
-            d.name == "a.3.bin" && matches!(d.state, DownloadState::Finished { .. })
+            d.name == "a (3).bin" && matches!(d.state, DownloadState::Finished { .. })
         })
         .await;
         wait(&core, "the second", |d| {
-            d.name == "a.2.bin" && matches!(d.state, DownloadState::Finished { .. })
+            d.name == "a (2).bin" && matches!(d.state, DownloadState::Finished { .. })
         })
         .await;
-        assert_eq!(folder.names(), ["a.1.bin", "a.2.bin", "a.3.bin", "a.bin"]);
+        assert_eq!(
+            folder.names(),
+            ["a (1).bin", "a (2).bin", "a (3).bin", "a.bin"]
+        );
         assert_eq!(
             fs::read_to_string(folder.path.join("a.bin")).unwrap(),
             "mine"
         );
         assert_eq!(
-            fs::read_to_string(folder.path.join("a.1.bin")).unwrap(),
+            fs::read_to_string(folder.path.join("a (1).bin")).unwrap(),
             "also mine"
         );
         core.shutdown().await;
@@ -2308,6 +2363,9 @@ fn a_sign_in_goes_only_with_the_link_chrome_sent() {
             *videos.signed.lock().unwrap(),
             [None, None, sign_in.clone(), sign_in]
         );
+        // Once a download has the cookies, Grab lets go of the link's.
+        check(&link, true).await;
+        assert_eq!(videos.signed.lock().unwrap().last(), Some(&None));
 
         core.shutdown().await;
         let database = fs::read(folder.database()).unwrap();
