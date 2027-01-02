@@ -414,7 +414,10 @@ fn a_signed_in_video_leaves_no_cookie_behind() {
             let scratch = stand.folder.path.join("scratch");
             assert!(files(&scratch).is_empty(), "{mode}: a file stayed behind");
             let seen = stand.folder.path.join("log.leaked").exists();
-            assert!(!seen, "{mode}: a cookie was in the save folder during the run");
+            assert!(
+                !seen,
+                "{mode}: a cookie was in the save folder during the run"
+            );
         }
     });
 }
