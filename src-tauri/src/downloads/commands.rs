@@ -14,8 +14,12 @@ use super::{Choice, Core, GrabError};
 pub fn look_at_clipboard(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // A window can come to the front before start-up has made the core.
+        let Some(core) = app.try_state::<Core>() else {
+            return;
+        };
         if let Ok(text) = app.clipboard().read_text() {
-            app.state::<Core>().copied(text).await;
+            core.copied(text).await;
         }
     });
 }
