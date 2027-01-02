@@ -3,38 +3,42 @@
 /* Colours from the approved mockup. Light and dark follow Windows. */
 :root {
   color-scheme: light;
-  --bg: #f1f4f4;
+  --bg: #f2f3f5;
   --panel: #ffffff;
-  --line: #d5dddd;
-  --ink: #152223;
-  --soft: #546567;
-  --accent: #0a686e;
-  --accent-hover: #07545a;
+  --raised: #ffffff;
+  --line: #d8dbe0;
+  --edge: #828995;
+  --ink: #1d2025;
+  --soft: #555d69;
+  --accent: #0f7550;
+  --accent-hover: #0a6243;
   --on-accent: #ffffff;
-  --piece: #dce4e4;
-  --paused: #6b7d7f;
-  --bad: #ab2a1f;
-  --bad-bg: #fbeeec;
-  --hover: #e8eeee;
-  --scrim: rgb(21 34 35 / 0.38);
+  --piece: #e0e3e7;
+  --paused: #737b87;
+  --bad: #b3261e;
+  --bad-bg: #fcedec;
+  --hover: #e9ebee;
+  --scrim: rgb(29 32 37 / 0.42);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #151c1d;
-    --panel: #1c2526;
-    --line: #334142;
-    --ink: #e6eded;
-    --soft: #a0b0b1;
-    --accent: #5cc3c6;
-    --accent-hover: #7ad3d5;
-    --on-accent: #0a2022;
-    --piece: #334243;
-    --paused: #839496;
-    --bad: #ff9c8f;
-    --bad-bg: #37211f;
-    --hover: #283435;
+    --bg: #17191d;
+    --panel: #1d2025;
+    --raised: #262a31;
+    --line: #383e48;
+    --edge: #747c89;
+    --ink: #eceef1;
+    --soft: #a8afba;
+    --accent: #52c08a;
+    --accent-hover: #6fd0a0;
+    --on-accent: #0b1d14;
+    --piece: #363c46;
+    --paused: #8a929e;
+    --bad: #ff9d92;
+    --bad-bg: #3a2729;
+    --hover: #30353e;
     --scrim: rgb(0 0 0 / 0.55);
   }
 }
@@ -42,6 +46,8 @@
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-edge: var(--edge);
   --color-line: var(--line);
   --color-ink: var(--ink);
   --color-soft: var(--soft);
@@ -70,9 +76,52 @@
     cursor: pointer;
   }
 
+  /* The keyboard's sign on buttons and rows: one line, in the text's colour. */
   :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--ink);
+  }
+}
+
+/* A box for typing. With the keyboard its 1px border only turns a shade
+   darker; the blinking cursor is the real sign. The top box has the keyboard
+   from the start, so this is also how the window normally looks. No colour, no
+   second line. Outside the layers, to beat the border's own colour. */
+.field:has(input:focus),
+input.field:focus {
+  outline: none;
+  border-color: var(--soft);
+}
+.field:has(input[aria-invalid="true"]),
+input.field[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+/* High contrast draws every border alike, so there the keyboard keeps an
+   outline. */
+@media (forced-colors: active) {
+  .field:has(input:focus),
+  input.field:focus {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* A thin scroll bar without arrows. These rules are ignored if
+   scrollbar-width or scrollbar-color is also set, so neither is. With high
+   contrast on, Windows keeps its own bar. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    /* The border is see-through: a slim bar with a wider place to grab. */
+    border: 3px solid transparent;
+    border-radius: 6px;
+    background: var(--edge) content-box;
+    min-height: 40px;
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--soft);
   }
 }
 

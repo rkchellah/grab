@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Grab">
+  <!-- A download arrow made of the pieces a file arrives in. Every edge sits on
+       a whole unit, so it stays sharp at 16px. -->
+  <rect width="16" height="16" rx="3.5" fill="#52c08a"/>
+  <path fill="#1d2025" d="M6 2h4v2H6zM6 5h4v2H6zM6 8h4v1h3l-5 5-5-5h3z"/>
+</svg>

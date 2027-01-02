@@ -20,6 +20,8 @@ const errors: Record<GrabError["kind"], GrabError> = {
   liveVideo: { kind: "liveVideo" },
   noVideo: { kind: "noVideo" },
   videoHelper: { kind: "videoHelper" },
+  nameTaken: { kind: "nameTaken" },
+  nameNotAllowed: { kind: "nameNotAllowed" },
   outOfDate: { kind: "outOfDate" },
   unknown: { kind: "unknown" },
 };
@@ -33,6 +35,7 @@ const download = (canResume: boolean): Download => ({
   canResume,
   pieces: null,
   video: null,
+  canOpen: false,
   state: { status: "queued" },
 });
 

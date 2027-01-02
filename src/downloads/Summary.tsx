@@ -1,14 +1,14 @@
+import { folderName } from "./AddBar";
 import { type Download, isActive } from "./contract";
 import { formatSpeed } from "./format";
-import { mainButton } from "./styles";
 
-/** The heading above the list: what is happening, and Add download. */
+/** The line under the list: what is happening now. */
 export function Summary({
   downloads,
-  onAdd,
+  folder,
 }: {
   downloads: Download[];
-  onAdd(): void;
+  folder: string;
 }) {
   let speed = 0;
   let running = 0;
@@ -18,28 +18,32 @@ export function Summary({
     running++;
     if (state.status === "running") speed += state.bytesPerSecond;
   }
-  const counts = (["paused", "failed", "queued"] as const).flatMap((status) => {
+  const count = (status: Download["state"]["status"], words: string) => {
     const n = downloads.filter((d) => d.state.status === status).length;
-    return n ? `${n} ${status}` : [];
-  });
-  const heading = running
-    ? `${running} downloading`
-    : (counts.shift() ?? "All finished");
-  const detail = [speed ? `${formatSpeed(speed)} in total` : "", ...counts]
+    return n ? `${n} ${words}` : "";
+  };
+  const line = [
+    running ? `${running} downloading` : "",
+    count("paused", "paused"),
+    count("failed", "did not finish"),
+    count("queued", "waiting"),
+    speed ? formatSpeed(speed) : "",
+  ]
     .filter(Boolean)
-    .join(", ");
+    .join(" \u00b7 ");
 
+  const name = folderName(folder);
   return (
-    <header className="flex items-center justify-between gap-4 px-5 pt-3.5 pb-[18px]">
-      <div>
-        <h1 className="font-display font-semibold text-[22px] leading-tight">
-          {heading}
-        </h1>
-        {detail && <p className="text-soft tabular-nums">{detail}</p>}
-      </div>
-      <button type="button" className={mainButton} onClick={onAdd}>
-        Add download
-      </button>
-    </header>
+    <div
+      // With nothing to count, it shows only where the window is narrow.
+      className={`flex shrink-0 justify-between gap-4 border-line border-t bg-bg px-5 py-[5px] text-[13px] text-soft tabular-nums ${line ? "" : "min-[801px]:hidden"}`}
+    >
+      <span>{line}</span>
+      {name && (
+        <span title={folder} className="truncate min-[801px]:hidden">
+          Saving to {name}
+        </span>
+      )}
+    </div>
   );
 }

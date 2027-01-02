@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { linkButton } from "./styles";
+import { plainButton } from "./styles";
 
 const strip =
   "flex items-center justify-between gap-4 border-line border-t bg-bg py-2 pr-3 pl-5";
@@ -28,7 +28,7 @@ export function BottomStrip({
       {notice !== null && (
         <div className={strip}>
           <span className="text-bad">{notice}</span>
-          <button type="button" className={linkButton} onClick={onDismiss}>
+          <button type="button" className={plainButton} onClick={onDismiss}>
             Dismiss
           </button>
         </div>
@@ -41,7 +41,7 @@ export function BottomStrip({
           <button
             ref={undoButton}
             type="button"
-            className={linkButton}
+            className={plainButton}
             onClick={onUndo}
           >
             Undo

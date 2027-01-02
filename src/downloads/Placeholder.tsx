@@ -28,20 +28,16 @@ export function LoadError({ onRetry }: { onRetry(): void }) {
   );
 }
 
-export function Empty({ onAdd }: { onAdd(): void }) {
+export function Empty() {
   return (
     <div className={page}>
-      <div aria-hidden="true" className="mb-3.5 w-[260px]">
+      <div aria-hidden="true" className="mb-3 w-[240px]">
         <Pieces pieces={new Array<boolean>(60).fill(false)} />
       </div>
-      <h2 className={title}>No downloads yet</h2>
+      <h2 className={title}>Nothing here yet</h2>
       <p className={text}>
-        Copy the link to a video, or to a file such as a ZIP or PDF, and add it
-        here.
+        Copy the link to a video or a file, paste it above and press Enter.
       </p>
-      <button type="button" className={mainButton} onClick={onAdd}>
-        Add download
-      </button>
     </div>
   );
 }

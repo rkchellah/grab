@@ -1,14 +1,32 @@
 //! The commands in the contract. Each one only passes the request on.
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 
 use super::model::{Cleared, LinkCheck, Update};
 use super::{Choice, Core, GrabError};
 
+/// Reads the clipboard's text, for a link to fill in. Called only while the
+/// window is in front. No text, a picture, or a clipboard another program is
+/// holding are all normal, and say nothing.
+pub fn look_at_clipboard(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A window can come to the front before start-up has made the core.
+        let Some(core) = app.try_state::<Core>() else {
+            return;
+        };
+        if let Ok(text) = app.clipboard().read_text() {
+            core.copied(text).await;
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn watch_downloads(
+    window: WebviewWindow,
     core: State<'_, Core>,
     on_update: Channel<Update>,
 ) -> Result<(), GrabError> {
@@ -16,7 +34,12 @@ pub async fn watch_downloads(
         // A screen that has gone away is replaced by its next watch.
         let _ = on_update.send(update);
     }))
-    .await
+    .await?;
+    // It may have come to the front before the screens were listening.
+    if window.is_focused().unwrap_or(false) {
+        look_at_clipboard(window.app_handle());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -95,6 +118,22 @@ pub async fn clear_finished(core: State<'_, Core>) -> Result<(), GrabError> {
 pub async fn show_in_folder(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
     let file = core.file_to_show(id).await?;
     tauri_plugin_opener::reveal_item_in_dir(file).map_err(|_| GrabError::Unknown)
+}
+
+/// Only when the user presses Open, and only the kinds `name::can_open` allows.
+#[tauri::command]
+pub async fn open_download(core: State<'_, Core>, id: String) -> Result<(), GrabError> {
+    let file = core.file_to_open(id).await?;
+    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|_| GrabError::Unknown)
+}
+
+#[tauri::command]
+pub async fn rename_download(
+    core: State<'_, Core>,
+    id: String,
+    name: String,
+) -> Result<(), GrabError> {
+    core.rename(id, name).await
 }
 
 #[tauri::command]

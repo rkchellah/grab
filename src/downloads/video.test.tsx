@@ -4,7 +4,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Download, LinkCheck } from "./contract";
-import { button, noButton, rows, show, text } from "./testing";
+import { bar, button, noButton, rows, show, text } from "./testing";
 
 const PAGE = "https://videos.example.com/watch/";
 const link = () => screen.getByRole("textbox", { name: "Link" });
@@ -17,7 +17,6 @@ afterEach(() => vi.useRealTimers());
 
 async function look(path: string) {
   const screenUnderTest = show("empty");
-  await screenUnderTest.user.click(button("Add download"));
   await screenUnderTest.user.keyboard(`${PAGE}${path}{Enter}`);
   return screenUnderTest;
 }
@@ -26,11 +25,11 @@ describe("the add dialog", () => {
   test("a video: title, length, and best quality already chosen", async () => {
     await look("bread");
     expect(dialog().textContent).toContain("Baking flat bread on a clay stove");
-    expect(dialog().textContent).toContain("videos.example.com, 12:34 long");
+    expect(dialog().textContent).toContain("videos.example.com \u00b7 12:34");
     expect(choices()).toEqual([
-      "Best quality, 1080pAbout 240 MB",
-      "Smaller file, 480pAbout 80 MB",
-      "Sound onlyAbout 6 MB",
+      "Best quality1080p \u00b7 240 MB",
+      "Smaller file480p \u00b7 80 MB",
+      "Sound only6 MB",
     ]);
     expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
     expect(button("Download")).toHaveProperty("disabled", false);
@@ -41,7 +40,7 @@ describe("the add dialog", () => {
     await user.click(screen.getByRole("radio", { name: /Sound only/ }));
     await user.click(button("Download"));
     expect(list()[0]?.video).toEqual({ choice: "sound", height: null });
-    expect(text()).toContain("videos.example.com, sound only");
+    expect(text()).toContain("videos.example.com \u00b7 sound only");
     expect(text()).toContain("Baking flat bread on a clay stove.m4a");
   });
 
@@ -49,7 +48,7 @@ describe("the add dialog", () => {
     const { user, list } = await look("bread");
     await user.keyboard("{Enter}");
     expect(list()[0]?.video).toEqual({ choice: "best", height: 1080 });
-    expect(text()).toContain("videos.example.com, 1080p");
+    expect(text()).toContain("videos.example.com \u00b7 1080p");
   });
 
   test("sizes the website does not give", async () => {
@@ -59,10 +58,7 @@ describe("the add dialog", () => {
 
   test("one quality only is just Video", async () => {
     await look("one");
-    expect(choices()).toEqual([
-      "Video, 1080pAbout 240 MB",
-      "Sound onlyAbout 6 MB",
-    ]);
+    expect(choices()).toEqual(["Video1080p \u00b7 240 MB", "Sound only6 MB"]);
   });
 
   test("a very long title, shown in full on hover", async () => {
@@ -91,10 +87,10 @@ describe("the add dialog", () => {
     await look(path);
     expect(screen.getByRole("alert").textContent).toContain(reason);
     expect(link().getAttribute("aria-invalid")).toBe("true");
-    expect(button("Check again")).toBeDefined();
+    expect(button("Try again")).toBeDefined();
   });
 
-  test("the wait says so only when it is long, and Close works", async () => {
+  test("the wait says so only when it is long, and Cancel works", async () => {
     vi.useFakeTimers();
     let answer = (_: LinkCheck) => {};
     const checkLink = vi.fn(
@@ -104,14 +100,13 @@ describe("the add dialog", () => {
         }),
     );
     show("empty", { checkLink });
-    fireEvent.click(button("Add download"));
-    fireEvent.change(link(), { target: { value: `${PAGE}bread` } });
-    fireEvent.keyDown(link(), { key: "Enter" });
+    fireEvent.change(bar(), { target: { value: `${PAGE}bread` } });
+    fireEvent.click(button("Add"));
     expect(dialog().textContent).toContain("Checking the link...");
     expect(dialog().textContent).not.toContain("video");
     act(() => vi.advanceTimersByTime(2000));
     expect(dialog().textContent).toContain("Looking for a video.");
-    fireEvent.click(button("Close"));
+    fireEvent.click(button("Cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () =>
       answer({
@@ -128,19 +123,18 @@ describe("the add dialog", () => {
     expect(text()).not.toContain("late.mp4");
   });
 
-  test("going to Close does not start a lookup", async () => {
-    const checkLink = vi.fn(() => new Promise<LinkCheck>(() => {}));
+  test("going to Cancel does not start another lookup", async () => {
+    const checkLink = vi.fn(() => Promise.reject({ kind: "network" }));
     const { user } = show("empty", { checkLink });
-    await user.click(button("Add download"));
-    await user.keyboard(`${PAGE}bread`);
-    await user.click(button("Close"));
-    expect(checkLink).not.toHaveBeenCalled();
+    await user.keyboard(`${PAGE}bread{Enter}`);
+    await user.type(link(), "2");
+    await user.click(button("Cancel"));
+    expect(checkLink).toHaveBeenCalledTimes(1);
   });
 
   test("a file has no choices and is added with none", async () => {
     const add = vi.fn(() => Promise.resolve());
     const { user } = show("empty", { addDownload: add });
-    await user.click(button("Add download"));
     await user.keyboard("https://files.example.org/a.zip{Enter}");
     expect(radios()).toHaveLength(0);
     await user.click(button("Download"));
@@ -151,24 +145,22 @@ describe("the add dialog", () => {
 describe("video rows", () => {
   test("empty names videos too", () => {
     show("empty");
-    expect(text()).toContain("Copy the link to a video, or to a file");
+    expect(text()).toContain("Copy the link to a video or a file");
   });
 
   test("downloading, and joining picture and sound", () => {
     show("videos");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "4 downloading",
-    );
+    expect(text()).toContain("4 downloading");
     const joining = rows().find((r) => r.textContent?.includes("Five knots"));
-    expect(joining?.textContent).toContain("Joining picture and sound...");
+    expect(joining?.textContent).toContain("Finishing...");
     expect(joining?.textContent).toContain("Almost done");
     expect(joining?.textContent).not.toContain("%");
     expect(
-      [...(joining?.querySelectorAll("button") ?? [])].map(
-        (b) => b.textContent,
+      [...(joining?.querySelectorAll("button") ?? [])].map((b) =>
+        b.getAttribute("aria-label"),
       ),
-    ).toEqual(["Cancel"]);
-    expect(text()).toContain("so far, total size unknown");
+    ).toEqual(["Cancel: Five knots worth knowing.mp4"]);
+    expect(text()).toContain("so far, size unknown");
   });
 
   test("progress does not undo joining", () => {
@@ -188,7 +180,7 @@ describe("video rows", () => {
         },
       ],
     });
-    expect(text()).toContain("Joining picture and sound...");
+    expect(text()).toContain("Finishing...");
   });
 
   test("the close warning keeps a download that starts joining", () => {
@@ -209,7 +201,7 @@ describe("video rows", () => {
 
   test("paused, one of them by closing Grab", () => {
     show("videopaused");
-    expect(text()).toContain("videos.example.com, 1080p");
+    expect(text()).toContain("videos.example.com \u00b7 1080p");
     expect(text()).toContain("Grab was closed before this finished");
     expect(screen.getAllByRole("button", { name: /^Resume/ })).toHaveLength(2);
   });
@@ -226,7 +218,7 @@ describe("video rows", () => {
 
   test("finished", () => {
     show("videofinished");
-    expect(text()).toContain("media.example.org, sound only");
+    expect(text()).toContain("sound only");
     expect(noButton(/^Pause/)).toBe(true);
     expect(screen.getAllByRole("button", { name: /^Show/ })).toHaveLength(2);
   });

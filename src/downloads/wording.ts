@@ -19,6 +19,8 @@ const ERROR_KINDS: Record<GrabError["kind"], true> = {
   liveVideo: true,
   noVideo: true,
   videoHelper: true,
+  nameTaken: true,
+  nameNotAllowed: true,
   outOfDate: true,
   unknown: true,
 };
@@ -56,6 +58,11 @@ const ROBOT =
   "The website is not letting Grab in right now, because it thinks Grab is a robot. Wait a while, then";
 const LIVE = "This video is live. Grab cannot download live video.";
 
+const NAME_TAKEN =
+  "There is already a file with this name in the folder. Choose another name.";
+const NAME_NOT_ALLOWED =
+  'Windows does not allow this name. Choose another, without any of \\ / : * ? " < > |.';
+
 /** Shown under the link field, and for anything else in the add dialog. */
 export function linkErrorText(error: GrabError): string {
   switch (error.kind) {
@@ -91,6 +98,10 @@ export function linkErrorText(error: GrabError): string {
       return NO_VIDEO;
     case "videoHelper":
       return HELPER;
+    case "nameTaken":
+      return NAME_TAKEN;
+    case "nameNotAllowed":
+      return NAME_NOT_ALLOWED;
     case "outOfDate":
     case "unknown":
       return "Something went wrong. Try again.";
@@ -133,6 +144,9 @@ function failureReason(download: Download, error: GrabError): string {
       return NO_VIDEO;
     case "videoHelper":
       return HELPER;
+    // Only renaming gives these, and that never fails a download.
+    case "nameTaken":
+    case "nameNotAllowed":
     case "outOfDate":
     case "unknown":
       return "Something went wrong. Retry.";

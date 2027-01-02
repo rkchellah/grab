@@ -1,5 +1,6 @@
 // Holds what the screens show, and sends the commands. No download logic.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type BarLink, NO_LINK } from "./AddBar";
 import {
   type Backend,
   type BlockedDownload,
@@ -37,6 +38,8 @@ export function useDownloads(backend: Backend) {
   // A new object for each Clear, even when the count is the same.
   const [undo, setUndo] = useState<{ removed: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // What is in the box at the top.
+  const [link, setLink] = useState<BarLink>(NO_LINK);
   const undoTimer = useRef<number>(undefined);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt watches again
@@ -57,6 +60,13 @@ export function useDownloads(backend: Backend) {
           );
         } else if (update.type === "progress") {
           setDownloads((before) => applyProgress(before, update.items));
+        } else if (update.type === "copiedLink") {
+          // Never in place of something the person typed.
+          setLink((before) =>
+            before.text && !before.copied
+              ? before
+              : { text: update.link, copied: true },
+          );
         } else {
           setCloseProblem(null);
           setBlocked(update.downloads);
@@ -103,6 +113,10 @@ export function useDownloads(backend: Backend) {
     notice,
     closeProblem,
     undo,
+    link,
+    setLink,
+    open: ({ id, name }: Download) =>
+      run(`open ${name}`, () => backend.openDownload(id), name),
     reload: () => setAttempt((n) => n + 1),
     dismiss: () => setNotice(null),
     keepOpen: () => {

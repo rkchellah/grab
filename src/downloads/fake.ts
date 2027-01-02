@@ -163,6 +163,9 @@ const VIDEO_ERRORS: Record<string, Exclude<GrabError["kind"], "diskFull">> = {
   helper: "videoHelper",
 };
 
+// Stands in for Rust's list of what may be opened.
+const OPENS = /\.(mp4|m4a|pdf|txt|jpg|png)$/i;
+
 let nextId = 0;
 
 function make(source: File, state: Download["state"], done?: number): Download {
@@ -177,6 +180,7 @@ function make(source: File, state: Download["state"], done?: number): Download {
     canResume: source.canResume,
     pieces: source.size === null ? null : pieces(share, source.connections),
     video: source.video,
+    canOpen: state.status === "finished" && OPENS.test(source.name),
     state,
   };
 }
@@ -241,6 +245,7 @@ const SCENES: Record<string, () => Download[]> = {
     make(BIRDS, finishedAt(0, 11, 5)),
   ],
   empty: () => [],
+  copied: () => [],
   running: runningList,
   paused: () => [paused(PHOTOS, "user"), paused(SETUP, "appClosed")],
   failed: () => [
@@ -293,6 +298,8 @@ export function createFakeBackend(scene = "together"): FakeBackend {
       if (scene === "loading") return new Promise<void>(() => {});
       if (scene === "loaderror") return reject("engine");
       publish();
+      if (scene === "copied")
+        onUpdate({ type: "copiedLink", link: "https://example.com/a.zip" });
       if (scene === "quit") {
         onUpdate({
           type: "closeBlocked",
@@ -416,6 +423,21 @@ export function createFakeBackend(scene = "together"): FakeBackend {
       downloads.find((d) => d.id === id)?.name === REPORT.name
         ? reject("fileMissing")
         : Promise.resolve(),
+
+    openDownload: (id) =>
+      downloads.find((d) => d.id === id)?.name === REPORT.name
+        ? reject("fileMissing")
+        : Promise.resolve(),
+
+    // "taken" and a forbidden character show the two refusals.
+    renameDownload(id, name) {
+      if (name === "taken") return reject("nameTaken");
+      if (/[\\/:*?"<>|]/.test(name)) return reject("nameNotAllowed");
+      return change(id, (d) => ({
+        ...d,
+        name: name + (/(?<=.)\.[^.]*$/.exec(d.name)?.[0] ?? ""),
+      }));
+    },
 
     closeApp: () => Promise.resolve(),
   };

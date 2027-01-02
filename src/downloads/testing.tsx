@@ -53,3 +53,7 @@ export const noButton = (name: string | RegExp) =>
   screen.queryByRole("button", { name }) === null;
 export const rows = () => screen.queryAllByRole("listitem");
 export const text = () => document.body.textContent ?? "";
+
+/** The box at the top. */
+export const bar = () =>
+  screen.getByRole("textbox", { name: "Link to download" }) as HTMLInputElement;

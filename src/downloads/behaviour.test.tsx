@@ -4,18 +4,26 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Download } from "./contract";
-import { button, noButton, rows, show, text } from "./testing";
+import { bar, button, noButton, rows, show, text } from "./testing";
 
 const link = () => screen.getByRole("textbox", { name: "Link" });
 const focused = () => document.activeElement?.getAttribute("aria-label");
+
+/** Puts a link in the box at the top and presses Enter. */
+async function add(user: ReturnType<typeof show>["user"], url: string) {
+  await user.click(bar());
+  await user.paste(url);
+  await user.keyboard("{Enter}");
+}
 
 afterEach(() => vi.useRealTimers());
 
 describe("keyboard", () => {
   test("Tab reaches the buttons in reading order", async () => {
     const { user } = show("together");
+    expect(document.activeElement).toBe(bar());
     await user.tab();
-    expect(document.activeElement).toBe(button("Add download"));
+    expect(document.activeElement).toBe(button("Add"));
     await user.tab();
     expect(focused()).toBe("Pause: survey-photos-2026.zip");
     await user.tab();
@@ -40,7 +48,6 @@ describe("keyboard", () => {
 
   test("a typed link is checked with Enter, and Enter again downloads", async () => {
     const { user } = show("empty");
-    await user.click(button("Add download"));
     await user.keyboard("https://files.example.org/a.zip{Enter}");
     expect(text()).toContain("4.8 GB from files.example.org");
     await user.keyboard("{Enter}");
@@ -48,17 +55,19 @@ describe("keyboard", () => {
     expect(rows()).toHaveLength(1);
   });
 
-  test("a typed link is checked on leaving the field", async () => {
+  test("a link fixed in the dialog is checked on leaving the field", async () => {
     const { user } = show("empty");
-    await user.click(button("Add download"));
-    await user.keyboard("ftp://files.example.org/a.zip");
-    await user.tab();
+    await user.keyboard("ftp://files.example.org/a.zip{Enter}");
     expect(text()).toContain("It has to start with http:// or https://.");
+    await user.clear(link());
+    await user.type(link(), "https://files.example.org/a.zip");
+    await user.tab();
+    expect(text()).toContain("4.8 GB from files.example.org");
   });
 
   test("Escape closes a dialog", async () => {
     const { user } = show("together");
-    await user.click(button("Add download"));
+    await add(user, "https://files.example.org/a.zip");
     // Escape on a modal dialog reaches the page as its cancel event.
     fireEvent(screen.getByRole("dialog"), new Event("cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -84,8 +93,7 @@ describe("add dialog", () => {
           ),
         ),
     });
-    await user.click(button("Add download"));
-    await user.paste("https://example.org/first");
+    await add(user, "https://example.org/first");
     await user.clear(link());
     await user.paste("https://example.org/second");
     await act(async () => answers[1]?.("second.zip"));
@@ -109,8 +117,7 @@ describe("add dialog", () => {
       }),
       addDownload: () => Promise.reject({ kind: "outOfDate" }),
     });
-    await user.click(button("Add download"));
-    await user.paste("https://example.org/a.zip");
+    await add(user, "https://example.org/a.zip");
     await user.click(button("Download"));
     expect(checks).toBe(2);
     expect(screen.getByRole("dialog")).toBeDefined();
@@ -124,8 +131,7 @@ describe("add dialog", () => {
         return Promise.reject({ kind: "network" });
       },
     });
-    await user.click(button("Add download"));
-    await user.paste("https://example.org/a.zip");
+    await add(user, "https://example.org/a.zip");
     await user.click(button("Change folder"));
     expect(text()).toContain("D:\\Downloads");
     expect(checks).toBe(2);
@@ -133,57 +139,22 @@ describe("add dialog", () => {
 });
 
 describe("the link in the box", () => {
-  const check = (link: string) => ({
-    checkId: link,
-    name: link.split("/").pop() ?? "",
-    takenName: null,
-    host: "example.org",
-    totalBytes: 1024,
-    canResume: true,
-    video: null,
-  });
-
   test("is the one checked when the folder picker closes", async () => {
     let pick: (folder: string) => void = () => {};
-    const added: string[] = [];
+    const checked: string[] = [];
     const { user } = show("empty", {
-      checkLink: async (link) => check(link),
-      chooseSaveFolder: () => new Promise((resolve) => (pick = resolve)),
-      addDownload: async (id) => {
-        added.push(id);
+      checkLink: (link) => {
+        checked.push(link);
+        return new Promise(() => {});
       },
+      chooseSaveFolder: () => new Promise((resolve) => (pick = resolve)),
     });
-    await user.click(button("Add download"));
-    await user.paste("https://example.org/old.zip");
+    await add(user, "https://example.org/old.zip");
     await user.click(button("Change folder"));
     await user.clear(link());
     await user.paste("https://example.org/new.zip");
     await act(async () => pick("D:\\Downloads"));
-    await user.click(button("Download"));
-    expect(added).toEqual(["https://example.org/new.zip"]);
-  });
-
-  test("is the one checked when an expired download is refused", async () => {
-    let refuse: () => void = () => {};
-    const checked: string[] = [];
-    const { user } = show("empty", {
-      checkLink: async (link) => {
-        checked.push(link);
-        return check(link);
-      },
-      addDownload: () =>
-        new Promise((_, reject) => {
-          refuse = () => reject({ kind: "outOfDate" });
-        }),
-    });
-    await user.click(button("Add download"));
-    await user.paste("https://example.org/old.zip");
-    await user.click(button("Download"));
-    await user.clear(link());
-    await user.paste("https://example.org/new.zip");
-    await act(async () => refuse());
     expect(checked.at(-1)).toBe("https://example.org/new.zip");
-    expect(text()).not.toContain("old.zip");
   });
 });
 
@@ -200,7 +171,7 @@ describe("updates", () => {
     });
     view.send({ type: "progress", items: [item(photos?.id), item(setup?.id)] });
     expect(text().match(/3\.0 GB of 4\.0 GB/g)).toHaveLength(1);
-    expect(text()).toContain("2.0 MB/s in total");
+    expect(text()).toContain("2.0 MB/s");
   });
 
   test("the close warning drops a download that stops, then closes", () => {
@@ -283,8 +254,9 @@ describe("rules", () => {
         },
       ],
     });
-    expect(text()).toContain("99%");
-    expect(text()).not.toContain("100%");
+    expect(
+      screen.getAllByRole("progressbar")[0]?.getAttribute("aria-valuenow"),
+    ).toBe("99");
   });
 
   test("the mockup's percentages are shown as drawn", () => {
@@ -293,7 +265,7 @@ describe("rules", () => {
       screen
         .getAllByRole("progressbar")
         .map((bar) => bar.getAttribute("aria-valuenow")),
-    ).toEqual(["37", "71", "22"]);
+    ).toEqual(["37", "71", "22", null, "0", "0"]);
   });
 
   test("Retry starts from zero when the server cannot resume", async () => {

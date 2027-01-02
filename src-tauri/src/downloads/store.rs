@@ -161,6 +161,37 @@ impl Store {
             .optional()
     }
 
+    /// A rename under way: the download and the name it is being given. Kept
+    /// until the list holds the new name, so that a crash in between can be
+    /// put right.
+    pub fn set_renaming(&self, renaming: Option<(&str, &str)>) -> rusqlite::Result<()> {
+        match renaming {
+            Some((id, name)) => self.connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('renaming', ?1)",
+                [format!("{id}\n{name}")],
+            )?,
+            None => self
+                .connection
+                .execute("DELETE FROM settings WHERE key = 'renaming'", [])?,
+        };
+        Ok(())
+    }
+
+    pub fn renaming(&self) -> rusqlite::Result<Option<(String, String)>> {
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'renaming'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|value| {
+            let (id, name) = value.split_once('\n')?;
+            is_file_name(name).then(|| (id.to_string(), name.to_string()))
+        }))
+    }
+
     pub fn set_save_folder(&self, folder: &str) -> rusqlite::Result<()> {
         self.connection.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('save_folder', ?1)",
