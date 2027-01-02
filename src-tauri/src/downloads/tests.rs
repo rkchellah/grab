@@ -2142,3 +2142,37 @@ fn a_crash_in_the_middle_of_a_rename_is_put_right() {
         next.shutdown().await;
     });
 }
+
+#[test]
+fn a_copied_link_reaches_the_screens_once() {
+    block_on(async {
+        let folder = Folder::new();
+        let core = core(&folder);
+        let (send, receive) = mpsc::channel();
+        core.watch(Box::new(move |update| {
+            if let Update::CopiedLink { link } = update {
+                let _ = send.send(link);
+            }
+        }))
+        .await
+        .unwrap();
+
+        for text in [
+            "https://a.test/1",
+            "https://a.test/1\n",
+            "a password",
+            "https://a.test/2",
+        ] {
+            core.copied(text.to_string()).await;
+        }
+
+        let sent: Vec<String> = receive.try_iter().collect();
+        assert_eq!(sent, ["https://a.test/1", "https://a.test/2"]);
+        let shape = Update::CopiedLink { link: "l".into() };
+        assert_eq!(
+            serde_json::to_value(shape).unwrap(),
+            serde_json::json!({ "type": "copiedLink", "link": "l" })
+        );
+        core.shutdown().await;
+    });
+}

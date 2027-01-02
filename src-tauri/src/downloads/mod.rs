@@ -190,6 +190,10 @@ impl Core {
         self.ask(|reply| Message::FileToShow(id, reply)).await
     }
 
+    async fn copied(&self, text: String) {
+        let _ = self.ask(|reply| Message::Copied(text, reply)).await;
+    }
+
     async fn file_to_open(&self, id: String) -> Result<PathBuf, GrabError> {
         self.ask(|reply| Message::FileToOpen(id, reply)).await
     }

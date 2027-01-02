@@ -51,6 +51,27 @@ pub fn parse(link: &str) -> Result<Url, GrabError> {
     Ok(url)
 }
 
+/// Longer than any link a person copies to download from.
+const LONGEST_COPIED: usize = 4096;
+
+/// The link in copied text, if the whole of it is one web link.
+pub fn copied(text: &str) -> Option<&str> {
+    // Before anything reads it: the clipboard can hold a whole book.
+    if text.len() > LONGEST_COPIED {
+        return None;
+    }
+    let text = text.trim();
+    // The parser would quietly drop line breaks and join two lines into one.
+    if text.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let web = ["http://", "https://"].iter().any(|start| {
+        let first = text.get(..start.len());
+        first.is_some_and(|first| first.eq_ignore_ascii_case(start))
+    });
+    (web && parse(text).is_ok()).then_some(text)
+}
+
 /// What a new link leads to.
 pub enum Target {
     File(Box<Facts>),
@@ -162,4 +183,35 @@ fn text(headers: &HeaderMap, key: HeaderName) -> Option<String> {
 fn range_total(headers: &HeaderMap) -> Option<u64> {
     let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
     value.rsplit('/').next()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LONGEST_COPIED, copied};
+
+    #[test]
+    fn only_one_whole_web_link_is_taken_from_copied_text() {
+        assert_eq!(
+            copied(" https://a.test/b?c=1\r\n"),
+            Some("https://a.test/b?c=1")
+        );
+        assert_eq!(copied("HTTP://a.test"), Some("HTTP://a.test"));
+        let long = format!("https://a.test/{}", "x".repeat(LONGEST_COPIED));
+        for text in [
+            "",
+            "hello",
+            "a.test/file",
+            "http:a.test",
+            "ftp://a.test/b",
+            "file:///C:/a",
+            "https://",
+            "see https://a.test",
+            "https://a.test https://b.test",
+            "https://a.test/\nsecret",
+            "https://a.test/\u{0}",
+            &long,
+        ] {
+            assert_eq!(copied(text), None, "{text:.40}");
+        }
+    }
 }

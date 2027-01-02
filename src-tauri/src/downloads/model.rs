@@ -78,9 +78,19 @@ pub struct LinkCheck {
     rename_all_fields = "camelCase"
 )]
 pub enum Update {
-    List { downloads: Vec<Download> },
-    Progress { items: Vec<Progress> },
-    CloseBlocked { downloads: Vec<AtRisk> },
+    List {
+        downloads: Vec<Download>,
+    },
+    Progress {
+        items: Vec<Progress>,
+    },
+    CloseBlocked {
+        downloads: Vec<AtRisk>,
+    },
+    /// A link on the clipboard when the window came to the front.
+    CopiedLink {
+        link: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

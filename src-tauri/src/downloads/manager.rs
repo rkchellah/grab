@@ -51,6 +51,7 @@ pub enum Message {
     ClearQueue(Reply<Cleared>),
     UndoClear(Reply<()>),
     ClearFinished(Reply<()>),
+    Copied(String, Reply<()>),
     FileToShow(String, Reply<PathBuf>),
     FileToOpen(String, Reply<PathBuf>),
     Rename(String, String, Reply<()>),
@@ -282,6 +283,8 @@ pub struct Manager {
     engine: Option<Aria2>,
     helper: Arc<dyn VideoHelper>,
     sink: Option<Sink>,
+    /// The last copied link given to the screens. Held in memory only.
+    last_copied: Option<String>,
     jobs: Vec<Job>,
     checks: VecDeque<Check>,
     store: Store,
@@ -310,6 +313,7 @@ impl Manager {
             engine: None,
             helper,
             sink: None,
+            last_copied: None,
             jobs,
             checks: VecDeque::new(),
             store,
@@ -448,6 +452,10 @@ impl Manager {
             }
             Message::FileToShow(id, reply) => {
                 let _ = reply.send(self.file_to_show(&id));
+            }
+            Message::Copied(text, reply) => {
+                self.copied(&text);
+                let _ = reply.send(Ok(()));
             }
             Message::FileToOpen(id, reply) => {
                 let _ = reply.send(self.file_to_open(&id));
@@ -971,6 +979,20 @@ impl Manager {
             return Err(GrabError::FileMissing);
         }
         Ok(path)
+    }
+
+    /// Passes a copied link to the screens, each link once. Anything else that
+    /// was copied is dropped here, and nothing is logged or saved.
+    fn copied(&mut self, text: &str) {
+        let (Some(sink), Some(link)) = (&self.sink, link::copied(text)) else {
+            return;
+        };
+        if self.last_copied.as_deref() != Some(link) {
+            self.last_copied = Some(link.to_string());
+            sink(Update::CopiedLink {
+                link: link.to_string(),
+            });
+        }
     }
 
     fn file_to_open(&self, id: &str) -> Result<PathBuf, GrabError> {

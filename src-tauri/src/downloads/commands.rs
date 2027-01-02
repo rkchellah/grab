@@ -1,14 +1,28 @@
 //! The commands in the contract. Each one only passes the request on.
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 
 use super::model::{Cleared, LinkCheck, Update};
 use super::{Choice, Core, GrabError};
 
+/// Reads the clipboard's text, for a link to fill in. Called only while the
+/// window is in front. No text, a picture, or a clipboard another program is
+/// holding are all normal, and say nothing.
+pub fn look_at_clipboard(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(text) = app.clipboard().read_text() {
+            app.state::<Core>().copied(text).await;
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn watch_downloads(
+    window: WebviewWindow,
     core: State<'_, Core>,
     on_update: Channel<Update>,
 ) -> Result<(), GrabError> {
@@ -16,7 +30,12 @@ pub async fn watch_downloads(
         // A screen that has gone away is replaced by its next watch.
         let _ = on_update.send(update);
     }))
-    .await
+    .await?;
+    // It may have come to the front before the screens were listening.
+    if window.is_focused().unwrap_or(false) {
+        look_at_clipboard(window.app_handle());
+    }
+    Ok(())
 }
 
 #[tauri::command]
