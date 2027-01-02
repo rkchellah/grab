@@ -52,7 +52,7 @@ function diskFull(error: Extract<GrabError, { kind: "diskFull" }>): string {
 const SIGN_IN =
   "This video can only be watched after signing in. Grab cannot sign in, so it cannot download it.";
 const NO_VIDEO =
-  "Grab found no video here. For a file, press the page's download button with Let Grab catch downloads on. For a picture, right-click it and choose Send picture to Grab. For a video, open it and copy its link.";
+  "No video found. File: use the page's download button, with Let Grab catch downloads on. Picture: right-click, Send picture to Grab. Video: open it, copy its link.";
 const HELPER =
   "The part of Grab that finds videos has stopped or is too old, so this website does not work right now.";
 const ROBOT =
