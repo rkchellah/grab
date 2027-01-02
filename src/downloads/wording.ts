@@ -52,7 +52,7 @@ function diskFull(error: Extract<GrabError, { kind: "diskFull" }>): string {
 const SIGN_IN =
   "This video can only be watched after signing in. Grab cannot sign in, so it cannot download it.";
 const NO_VIDEO =
-  "Grab found no video on this page. Open the video itself, then copy its link.";
+  "Grab found no video on this page. For a picture, right-click it in Chrome and choose Send picture to Grab. For a video, open the video itself and copy its link.";
 const HELPER =
   "The part of Grab that finds videos has stopped or is too old, so this website does not work right now.";
 const ROBOT =
@@ -68,12 +68,18 @@ const FROM_CHROME =
 const STILL_REFUSED =
   "YouTube is not letting Grab in, even with your sign-in. Wait a while before you try again.";
 
-function youTubeRefusal({ kind }: GrabError, signedIn = false): string | null {
+function youTubeRefusal(
+  { kind }: GrabError,
+  // What the button beside the words does: "Retry", or "Try again".
+  again: string,
+  signedIn = false,
+): string | null {
   if (kind !== "signInNeeded" && kind !== "robotCheck") return null;
   if (signedIn) return STILL_REFUSED;
-  return kind === "signInNeeded"
-    ? `This video can only be watched after signing in. ${FROM_CHROME}`
-    : `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${FROM_CHROME}`;
+  if (kind === "signInNeeded")
+    return `This video can only be watched after signing in. ${FROM_CHROME}`;
+  // It comes and goes, so waiting is tried before risking an account.
+  return `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${again} in a moment. If it keeps happening, send the video from Chrome with Use my YouTube sign-in turned on.`;
 }
 
 function onYouTube(link: string): boolean {
@@ -96,7 +102,9 @@ export function linkErrorText(
   // The sign-in went along with this link.
   signedIn = false,
 ): string {
-  const refusal = onYouTube(link) ? youTubeRefusal(error, signedIn) : null;
+  const refusal = onYouTube(link)
+    ? youTubeRefusal(error, "Try again", signedIn)
+    : null;
   if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":
@@ -142,7 +150,9 @@ export function linkErrorText(
 }
 
 function failureReason(download: Download, error: GrabError): string {
-  const refusal = isYouTubeHost(download.host) ? youTubeRefusal(error) : null;
+  const refusal = isYouTubeHost(download.host)
+    ? youTubeRefusal(error, "Retry")
+    : null;
   if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":

@@ -65,7 +65,9 @@ declare const chrome: {
   };
   contextMenus: {
     create(item: { id: string; title: string; contexts: string[] }): void;
-    onClicked: ChromeEvent<[{ linkUrl?: string }]>;
+    onClicked: ChromeEvent<
+      [{ menuItemId?: string | number; linkUrl?: string; srcUrl?: string }]
+    >;
   };
   action: {
     setBadgeText(details: { text: string }): Promise<void>;

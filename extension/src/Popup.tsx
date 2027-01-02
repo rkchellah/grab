@@ -5,7 +5,7 @@ import { ask, onWeb } from "./host";
 import { Switch } from "./Switch";
 import { SIGN_IN, sendLink, signingIn } from "./signin";
 import { Warning } from "./Warning";
-import { NOT_CONNECTED, sendProblem } from "./wording";
+import { menuProblems, NOT_CONNECTED, sendProblem } from "./wording";
 
 const DOWNLOADS = { permissions: ["downloads"] };
 const REFUSED = "Chrome did not give permission, so downloads stay in Chrome.";
@@ -43,8 +43,8 @@ export function Popup() {
     // What went wrong with the right-click menu, shown once.
     void chrome.storage.local.get("menuProblem").then(({ menuProblem }) => {
       if (typeof menuProblem !== "string") return;
-      if (menuProblem in sendProblem)
-        setProblem(sendProblem[menuProblem as keyof typeof sendProblem]);
+      if (menuProblem in menuProblems)
+        setProblem(menuProblems[menuProblem as keyof typeof menuProblems]);
       void chrome.storage.local.remove("menuProblem");
       void chrome.action.setBadgeText({ text: "" });
     });

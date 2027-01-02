@@ -1,7 +1,7 @@
 // The service worker. Chrome stops it when it is quiet and starts it again for
 // an event, so every listener is added at once, at the top.
 import { recover, take } from "./catch";
-import { onWeb } from "./host";
+import { type Answer, ask, onWeb } from "./host";
 import { SIGN_IN, sendLink } from "./signin";
 
 let listening = false;
@@ -39,25 +39,48 @@ chrome.permissions.onRemoved.addListener((removed) => {
     void chrome.storage.local.set({ signin: false });
 });
 
-// Nothing to do but wake: recover() above has run.
-chrome.runtime.onStartup.addListener(() => {});
+// Tells Grab that the extension is there, so that Grab stops waiting for it.
+// A ping never opens Grab, and nothing is shown if it is not answered.
+const hello = () => void ask({ type: "ping" });
+
+chrome.runtime.onStartup.addListener(hello);
 
 chrome.runtime.onInstalled.addListener(() => {
+  hello();
   chrome.contextMenus.create({
     id: "send",
     title: "Send to Grab",
     contexts: ["link"],
   });
+  chrome.contextMenus.create({
+    id: "picture",
+    title: "Send picture to Grab",
+    contexts: ["image"],
+  });
 });
 
-chrome.contextMenus.onClicked.addListener(({ linkUrl }) => {
-  void send(linkUrl ?? "");
+// A picture that is also a link has both entries, each with its own address:
+// srcUrl is the picture's, linkUrl where the link goes.
+// https://developer.chrome.com/docs/extensions/reference/api/contextMenus
+chrome.contextMenus.onClicked.addListener(({ menuItemId, linkUrl, srcUrl }) => {
+  void (menuItemId === "picture"
+    ? sendPicture(srcUrl ?? "")
+    : send(linkUrl ?? ""));
 });
+
+async function send(url: string) {
+  report(onWeb(url) ? await sendLink(url) : "invalidLink");
+}
+
+// A picture never takes the sign-in with it. One that lives inside the page
+// (data:, blob:) has no address Grab could fetch.
+async function sendPicture(url: string) {
+  report(onWeb(url) ? await ask({ type: "send", url }) : "noAddress");
+}
 
 // A menu has nowhere to answer, so a failure marks the button and the popup
 // says what happened.
-async function send(url: string) {
-  const answer = onWeb(url) ? await sendLink(url) : "invalidLink";
+async function report(answer: Answer | "noAddress") {
   const failed = answer !== "ok";
   await chrome.storage.local.set({ menuProblem: failed ? answer : null });
   await chrome.action.setBadgeText({ text: failed ? "!" : "" });

@@ -50,7 +50,7 @@ test("a link typed over the sent one never uses its sign-in", async () => {
 
 test.each([
   [true, "even with your sign-in"],
-  [false, "Send it from Chrome with"],
+  [false, "Try again in a moment. If it keeps happening"],
 ])("a refused sent video, signed in %s", async (signedIn, words) => {
   const { send, backend } = show("together");
   vi.spyOn(backend, "checkLink").mockRejectedValueOnce({ kind: "robotCheck" });

@@ -80,9 +80,11 @@ test("sizes, speeds and times", () => {
 test("a refused YouTube download says to send it from Chrome", () => {
   for (const error of [errors.signInNeeded, errors.robotCheck]) {
     const youtube = { ...download(false), host: "www.youtube.com" };
-    expect(failureText(youtube, error)).toContain("Send it from Chrome with");
+    expect(failureText(youtube, error)).toContain(
+      "Chrome with Use my YouTube sign-in",
+    );
     expect(linkErrorText(error, "https://youtu.be/1")).toContain(
-      "Send it from Chrome with",
+      "Chrome with Use my YouTube sign-in",
     );
     const other = { ...download(false), host: "youtube.com.evil.test" };
     expect(failureText(other, error)).not.toContain("from Chrome");
@@ -98,4 +100,14 @@ test("with the sign-in already used, a refusal does not ask for it again", () =>
     expect(words).toContain("even with your sign-in. Wait a while");
     expect(words).not.toContain("from Chrome");
   }
+});
+
+test("a passing robot check says to wait before using the sign-in", () => {
+  const row = { ...download(true), host: "www.youtube.com", receivedBytes: 5 };
+  expect(failureText(row, errors.robotCheck)).toContain(
+    "Retry in a moment. If it keeps happening, send the video from Chrome with Use my YouTube sign-in turned on. The part you have is kept.",
+  );
+  expect(linkErrorText(errors.robotCheck, "https://youtu.be/1")).toContain(
+    "Try again in a moment. If it keeps happening, send the video",
+  );
 });

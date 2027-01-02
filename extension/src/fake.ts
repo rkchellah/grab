@@ -92,7 +92,16 @@ export function fakeChrome({
       cookies: { getAll: vi.fn(async () => cookies) },
       contextMenus: {
         create: vi.fn(),
-        onClicked: event<[{ linkUrl?: string }]>(),
+        onClicked:
+          event<
+            [
+              {
+                menuItemId?: string | number;
+                linkUrl?: string;
+                srcUrl?: string;
+              },
+            ]
+          >(),
       },
       action: { setBadgeText: vi.fn(async () => {}) },
       tabs: { query: vi.fn(async () => [{ url: "https://example.com/page" }]) },
