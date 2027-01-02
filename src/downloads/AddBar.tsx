@@ -36,14 +36,15 @@ export function AddBar({
   return (
     <form
       noValidate
-      className="flex shrink-0 items-center gap-2 bg-bg px-4 py-2.5"
+      // Compact in a small window. The insets line up with the rows below.
+      className="flex shrink-0 items-center gap-2 bg-bg py-2.5 pr-6 pl-5 max-[800px]:py-2 max-[800px]:text-[13px]"
       onSubmit={(event) => {
         event.preventDefault();
         if (link.text.trim()) onAdd(link.text.trim());
         else box.current?.focus();
       }}
     >
-      <div className="field flex h-9 min-w-0 max-w-[640px] flex-1 items-center gap-2 rounded border border-edge bg-panel pr-1.5 pl-3 text-soft hover:border-soft max-[800px]:max-w-none">
+      <div className="field flex h-9 min-w-0 max-w-[clamp(440px,calc(80vw-200px),520px)] flex-1 items-center gap-2 rounded border border-edge bg-panel pr-1.5 pl-3 text-soft hover:border-soft max-[800px]:h-8">
         <Icon name="link" />
         <input
           ref={box}

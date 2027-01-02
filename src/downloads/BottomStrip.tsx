@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { plainButton } from "../shared";
 
 const strip =
-  "flex items-center justify-between gap-4 border-line border-t bg-bg py-2 pr-3 pl-5";
+  "flex items-center justify-between gap-4 border-line border-t bg-bg py-2 pr-6 pl-5";
 
 /** An error from a button in the list, and the Undo after Clear queue. */
 export function BottomStrip({

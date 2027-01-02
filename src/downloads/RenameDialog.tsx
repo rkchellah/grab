@@ -1,7 +1,7 @@
 // Gives a finished file another name. Its ending stays, so that it cannot be
 // turned into another kind of file. Rust decides which names are allowed.
 import { useId, useState } from "react";
-import { Dialog, mainButton, plainButton, textBox } from "../shared";
+import { Dialog, plainButton, textBox } from "../shared";
 import type { Backend, Download } from "./contract";
 import { linkErrorText, toGrabError } from "./wording";
 
@@ -53,7 +53,7 @@ export function RenameDialog({
           <button type="button" className={plainButton} onClick={onDismiss}>
             Cancel
           </button>
-          <button type="submit" className={mainButton} disabled={!ready}>
+          <button type="submit" className={plainButton} disabled={!ready}>
             Rename
           </button>
         </>

@@ -10,7 +10,7 @@ export const plainButton = `${button} ${size} ${plain}`;
 export const mainButton = `${button} ${size} ${main}`;
 export const dangerButton = `${button} ${size} border-bad bg-bad font-semibold text-panel hover:underline`;
 // Beside the link box and as high. Plain: green is for Download alone.
-export const barButton = `${button} ${plain} h-9 px-5`;
+export const barButton = `${button} ${plain} h-9 px-5 max-[800px]:h-8 max-[800px]:px-4`;
 // The one action in a row that is most likely wanted.
 export const rowButton = `${button} ${plain} min-w-[92px] px-3 py-1`;
 

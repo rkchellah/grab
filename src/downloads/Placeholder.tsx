@@ -1,4 +1,4 @@
-import { mainButton } from "../shared";
+import { plainButton } from "../shared";
 import { Pieces } from "./Pieces";
 
 const page =
@@ -21,7 +21,7 @@ export function LoadError({ onRetry }: { onRetry(): void }) {
       <p className={text}>
         Try again. If that does not help, close Grab and open it again.
       </p>
-      <button type="button" className={mainButton} onClick={onRetry}>
+      <button type="button" className={plainButton} onClick={onRetry}>
         Try again
       </button>
     </div>
