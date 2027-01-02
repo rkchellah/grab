@@ -17,6 +17,8 @@ type DownloadItem = {
   state: "in_progress" | "interrupted" | "complete";
   paused: boolean;
   canResume: boolean;
+  /** A DangerType. Typed loosely, as Chrome may add values. */
+  danger: string;
 };
 
 type Granted = { permissions?: string[]; origins?: string[] };
