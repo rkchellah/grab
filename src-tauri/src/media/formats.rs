@@ -225,6 +225,30 @@ fn offers(formats: &[Format]) -> Vec<(Offer, Selection)> {
     offers
 }
 
+/// Facebook puts its counts in front of the title, as in
+/// "15 reactions · 3 comments | The title" (real lookup, yt-dlp 2026.12.12; no
+/// other field holds the title without them).
+fn without_counts(title: &str) -> &str {
+    let is_count = |part: &str| {
+        part.split_once(' ').is_some_and(|(number, word)| {
+            number.starts_with(|c: char| c.is_ascii_digit())
+                && number
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ".,KMB".contains(c))
+                && matches!(
+                    word.trim_end_matches('s'),
+                    "reaction" | "comment" | "share" | "view"
+                )
+        })
+    };
+    match title.split_once(" | ") {
+        Some((counts, rest)) if !rest.trim().is_empty() && counts.split(" · ").all(is_count) => {
+            rest
+        }
+        _ => title,
+    }
+}
+
 /// `in_playlist` comes from the link: yt-dlp is told to take the one video.
 pub fn parse(json: &[u8], in_playlist: bool) -> Result<Looked, GrabError> {
     let info: Value = serde_json::from_slice(json).map_err(|_| GrabError::VideoHelper)?;
@@ -252,11 +276,13 @@ pub fn parse(json: &[u8], in_playlist: bool) -> Result<Looked, GrabError> {
     }
     Ok(Looked {
         found: Found {
-            title: text("title")
-                .unwrap_or_default()
-                .chars()
-                .take(LONGEST_TITLE)
-                .collect(),
+            title: match (text("extractor_key"), text("title").unwrap_or_default()) {
+                (Some("Facebook"), title) => without_counts(title),
+                (_, title) => title,
+            }
+            .chars()
+            .take(LONGEST_TITLE)
+            .collect(),
             seconds: info
                 .get("duration")
                 .and_then(Value::as_f64)
@@ -364,6 +390,34 @@ mod tests {
         let small = found.selection(Choice::Small).unwrap();
         assert_eq!(small.format, "247+251");
         assert_eq!(found.selection(Choice::Sound), Err(GrabError::NoVideo));
+    }
+
+    #[test]
+    fn facebooks_counts_are_not_part_of_the_title() {
+        let title = |site: &str, title: &str| {
+            let info = json!({ "extractor_key": site, "title": title,
+                "formats": [{ "format_id": "hd", "ext": "mp4" }] });
+            let looked = parse(info.to_string().as_bytes(), false).unwrap();
+            looked.found.title
+        };
+        for (full, short) in [
+            (
+                "15 reactions · 3 comments | We won | Someone",
+                "We won | Someone",
+            ),
+            ("1.4K views · 1 reaction · 2 shares | A day", "A day"),
+            ("Cats | 3 comments | more", "Cats | 3 comments | more"),
+            ("10 tips · 3 comments | more", "10 tips · 3 comments | more"),
+            (
+                "15 reactions · 3 comments | ",
+                "15 reactions · 3 comments | ",
+            ),
+            ("15 reactions", "15 reactions"),
+        ] {
+            assert_eq!(title("Facebook", full), short);
+        }
+        let other = "15 reactions · 3 comments | A film";
+        assert_eq!(title("Youtube", other), other);
     }
 
     #[test]
