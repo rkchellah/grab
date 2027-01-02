@@ -15,7 +15,7 @@ import { useNearbyFocus } from "./useNearbyFocus";
 
 type Open =
   // `turn` tells two links from Chrome apart, so each gets a dialog of its own.
-  | { kind: "add"; link: string; turn?: number }
+  | { kind: "add"; link: string; turn?: number; signedIn?: boolean }
   | { kind: "remove"; id: string }
   | { kind: "rename"; id: string }
   | null;
@@ -111,7 +111,13 @@ export function DownloadsScreen({
           key={open.turn ?? 0}
           backend={backend}
           link={open.link}
-          note={open.turn ? "Sent from Chrome." : undefined}
+          fromChrome={open.turn !== undefined}
+          signedIn={open.signedIn}
+          note={
+            open.turn
+              ? `Sent from Chrome${open.signedIn ? ", with your YouTube sign-in" : ""}.`
+              : undefined
+          }
           onDismiss={close}
         />
       )}

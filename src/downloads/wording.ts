@@ -1,4 +1,5 @@
 // Every sentence that explains a GrabError.
+import { isYouTubeHost } from "../shared";
 import type { Download, GrabError } from "./contract";
 import { formatSize } from "./format";
 
@@ -51,12 +52,43 @@ function diskFull(error: Extract<GrabError, { kind: "diskFull" }>): string {
 const SIGN_IN =
   "This video can only be watched after signing in. Grab cannot sign in, so it cannot download it.";
 const NO_VIDEO =
-  "Grab found no video on this page. Open the video itself, then copy its link.";
+  "Grab found no video on this page. For a picture, right-click it in Chrome and choose Send picture to Grab. For a video, open the video itself and copy its link.";
 const HELPER =
   "The part of Grab that finds videos has stopped or is too old, so this website does not work right now.";
 const ROBOT =
   "The website is not letting Grab in right now, because it thinks Grab is a robot. Wait a while, then";
 const LIVE = "This video is live. Grab cannot download live video.";
+
+// For YouTube there is a way in: the sign-in that comes with a link from Chrome.
+// Grab forgets it when it closes.
+const FROM_CHROME =
+  "Send it from Chrome with Use my YouTube sign-in turned on.";
+// With the sign-in already used, asking for it again would go round in a circle,
+// with an account at risk.
+const STILL_REFUSED =
+  "YouTube is not letting Grab in, even with your sign-in. Wait a while before you try again.";
+
+function youTubeRefusal(
+  { kind }: GrabError,
+  // What the button beside the words does: "Retry", or "Try again".
+  again: string,
+  signedIn = false,
+): string | null {
+  if (kind !== "signInNeeded" && kind !== "robotCheck") return null;
+  if (signedIn) return STILL_REFUSED;
+  if (kind === "signInNeeded")
+    return `This video can only be watched after signing in. ${FROM_CHROME}`;
+  // It comes and goes, so waiting is tried before risking an account.
+  return `YouTube is not letting Grab in right now, because it thinks Grab is a robot. ${again} in a moment. If it keeps happening, send the video from Chrome with Use my YouTube sign-in turned on.`;
+}
+
+function onYouTube(link: string): boolean {
+  try {
+    return isYouTubeHost(new URL(link.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
 
 const NAME_TAKEN =
   "There is already a file with this name in the folder. Choose another name.";
@@ -64,7 +96,16 @@ const NAME_NOT_ALLOWED =
   'Windows does not allow this name. Choose another, without any of \\ / : * ? " < > |.';
 
 /** Shown under the link field, and for anything else in the add dialog. */
-export function linkErrorText(error: GrabError): string {
+export function linkErrorText(
+  error: GrabError,
+  link = "",
+  // The sign-in went along with this link.
+  signedIn = false,
+): string {
+  const refusal = onYouTube(link)
+    ? youTubeRefusal(error, "Try again", signedIn)
+    : null;
+  if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":
       return "This is not a link Grab can use. It has to start with http:// or https://.";
@@ -109,6 +150,10 @@ export function linkErrorText(error: GrabError): string {
 }
 
 function failureReason(download: Download, error: GrabError): string {
+  const refusal = isYouTubeHost(download.host)
+    ? youTubeRefusal(error, "Retry")
+    : null;
+  if (refusal) return refusal;
   switch (error.kind) {
     case "invalidLink":
       return "This link does not work. Copy it again from the page you got it from.";

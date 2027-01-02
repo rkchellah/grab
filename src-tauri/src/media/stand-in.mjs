@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -34,11 +35,23 @@ const beat = () =>
 const lookingUp = options.includes("-J");
 const mode = lookingUp
   ? new URL(options.at(-1)).searchParams.get("m")
-  : JSON.parse(readFileSync("info.json", "utf8")).mode;
+  : JSON.parse(readFileSync(after("--load-info-json"), "utf8")).mode;
 const runs = existsSync(log) ? readFileSync(log, "utf8") : "";
 appendFileSync(log, lookingUp ? "lookup\n" : "download\n");
 
+// Signed in: keeps what the cookie file held and where it was, and writes to it
+// at the end as yt-dlp does.
+const signedIn = options.includes("--cookies");
+if (signedIn === options.includes("--no-cookies")) fail("cookies unsettled");
+if (signedIn) {
+  const file = after("--cookies");
+  appendFileSync(`${log}.cookies`, `${file}\n${readFileSync(file, "utf8")}`);
+  appendFileSync(file, "# written back\r\n");
+}
+
 if (lookingUp) {
+  // A helper that names a cookie in its error, which Grab must not pass on.
+  if (mode === "refused") fail("[x] 1: HTTP Error 403: SID=very-secret");
   if (mode === "private")
     fail("[x] 1: Private video. Sign in if you've been granted access");
   if (mode === "hang") {
@@ -77,15 +90,24 @@ if (lookingUp) {
       title: "A title",
       duration: 3,
       mode,
-      formats: mode.startsWith("other") ? [whole] : separate,
+      // yt-dlp puts the cookies of a signed-in lookup in its answer.
+      cookies: signedIn ? "SID=very-secret" : undefined,
+      formats: (mode.startsWith("other") ? [whole] : separate).map((f) =>
+        signedIn ? { ...f, cookies: "SID=very-secret" } : f,
+      ),
     }),
   );
 } else {
+  // While it runs, the download's folder is inside the save folder, so a file
+  // there with a cookie in it is noted even if it is removed later.
+  const holds = (file) => readFileSync(file, "utf8").includes("very-secret");
+  if (readdirSync(".").some(holds)) appendFileSync(`${log}.leaked`, "yes");
+  if (mode === "fails") fail("HTTP Error 500: SID=very-secret");
   // As when the media links in an old lookup have expired.
   if (mode === "expired" && !runs.includes("download")) {
     fail("unable to download video data: HTTP Error 403: Forbidden");
   }
-  const info = JSON.parse(readFileSync("info.json", "utf8"));
+  const info = JSON.parse(readFileSync(after("--load-info-json"), "utf8"));
   const parts = after("-f").split("+");
   const out = after("-o").replace(
     "%(ext)s",

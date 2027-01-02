@@ -172,24 +172,28 @@ export function ChromeLink({ backend: given }: { backend?: ChromeBackend }) {
             </li>
             <li>
               Press <b>Load unpacked</b> and choose this folder:
+              <div className="mt-1.5 flex items-center gap-3">
+                <span className="min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere]">
+                  {folder}
+                </span>
+                <button
+                  type="button"
+                  className={plainButton}
+                  onClick={() =>
+                    void backend
+                      .showExtensionFolder()
+                      .catch(() => setProblem(FAILED.show))
+                  }
+                >
+                  Show folder
+                </button>
+              </div>
+            </li>
+            <li>
+              Click the Grab icon in Chrome. If you do not see it, click the
+              puzzle piece first.
             </li>
           </ol>
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere]">
-              {folder}
-            </span>
-            <button
-              type="button"
-              className={plainButton}
-              onClick={() =>
-                void backend
-                  .showExtensionFolder()
-                  .catch(() => setProblem(FAILED.show))
-              }
-            >
-              Show folder
-            </button>
-          </div>
           {open === "manage" && (
             <p className="text-[13px] text-soft">
               Disconnect stops Chrome from talking to Grab. It removes what

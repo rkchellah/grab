@@ -12,19 +12,18 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
 use super::tree::Tree;
-use crate::downloads::GrabError;
+use crate::downloads::{GrabError, SignIn};
 use crate::shared::{process, random_hex};
 
 /// Nothing of the user's is read, nothing is run or updated, and no code is
-/// fetched from elsewhere.
-const ALWAYS: [&str; 15] = [
+/// fetched from elsewhere. Cookies are settled for each run.
+const ALWAYS: [&str; 14] = [
     "--ignore-config",
     "--no-plugin-dirs",
     "--no-exec",
     "--no-update",
     "--no-cache-dir",
     "--no-remote-components",
-    "--no-cookies",
     "--no-cookies-from-browser",
     "--no-playlist",
     "--no-js-runtimes",
@@ -61,13 +60,28 @@ impl Drop for Removed {
 }
 
 impl Programs {
-    fn command(&self, temporary: &Path) -> Command {
+    /// A new file in the scratch folder, which only this user's programs can
+    /// read, removed when the value is dropped. What a crash leaves is cleared
+    /// at the next start.
+    pub fn private_file(&self, ending: &str, contents: &[u8]) -> Result<Removed, GrabError> {
+        let name = random_hex(8).ok_or(GrabError::Unknown)?;
+        let file = Removed(self.scratch.join(format!("{name}.{ending}")));
+        fs::create_dir_all(&self.scratch)
+            .and_then(|()| fs::write(&file.0, contents))
+            .map_err(|_| GrabError::CannotWrite)?;
+        Ok(file)
+    }
+
+    fn command(&self, temporary: &Path, cookies: Option<&Path>) -> Command {
         let mut runtime = OsString::from("deno:");
         runtime.push(&self.deno);
         let mut command = process::command(&self.ytdlp);
+        command.args(&self.first).args(ALWAYS);
+        match cookies {
+            Some(file) => command.arg("--cookies").arg(file),
+            None => command.arg("--no-cookies"),
+        };
         command
-            .args(&self.first)
-            .args(ALWAYS)
             .arg("--js-runtimes")
             .arg(runtime)
             .arg("--ffmpeg-location")
@@ -86,6 +100,7 @@ impl Programs {
         &self,
         arguments: impl IntoIterator<Item = OsString>,
         folder: Option<&Path>,
+        sign_in: Option<&SignIn>,
         longest_line: u64,
         mut line: impl FnMut(&[u8]),
     ) -> Result<(), GrabError> {
@@ -100,7 +115,17 @@ impl Programs {
         // killed yt-dlp.exe cannot remove what it unpacked, so it unpacks here.
         let temporary = Removed(self.scratch.join(name));
         fs::create_dir_all(&temporary.0).map_err(|_| GrabError::CannotWrite)?;
-        let mut command = self.command(&temporary.0);
+        // Goes with this run's folder. yt-dlp writes the file again when it
+        // ends; that is never read.
+        let cookies = match sign_in {
+            Some(sign_in) => {
+                let file = temporary.0.join("cookies.txt");
+                fs::write(&file, cookie_file(sign_in)).map_err(|_| GrabError::CannotWrite)?;
+                Some(file)
+            }
+            None => None,
+        };
+        let mut command = self.command(&temporary.0, cookies.as_deref());
         command.args(arguments);
         command.current_dir(folder.unwrap_or(&temporary.0));
 
@@ -131,6 +156,29 @@ impl Programs {
     }
 }
 
+/// The Netscape format yt-dlp asks for, with its header line and Windows line
+/// ends: https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp
+/// The fields are those of its reader, `yt_dlp/cookies.py`, where an expiry of
+/// 0 is a cookie of the session.
+fn cookie_file(sign_in: &SignIn) -> String {
+    let flag = |set: bool| if set { "TRUE" } else { "FALSE" };
+    let mut text = String::from("# Netscape HTTP Cookie File\r\n");
+    for cookie in sign_in.cookies() {
+        let fields = [
+            cookie.domain.as_str(),
+            flag(cookie.domain.starts_with('.')),
+            &cookie.path,
+            flag(cookie.secure),
+            &cookie.expires.unwrap_or(0).to_string(),
+            &cookie.name,
+            &cookie.value,
+        ];
+        text.push_str(&fields.join("\t"));
+        text.push_str("\r\n");
+    }
+    text
+}
+
 /// A line longer than `longest` arrives in pieces, so no more is ever held.
 async fn each_line(stream: impl AsyncRead + Unpin, longest: u64, mut line: impl FnMut(&[u8])) {
     let mut reader = BufReader::new(stream);
@@ -156,6 +204,8 @@ fn reason(line: &str) -> GrabError {
     } else if says(&[
         "private video",
         "video unavailable",
+        // A video that does not exist, seen with yt-dlp 2026.12.12.
+        "video is unavailable",
         "has been removed",
         "video is not available",
         "video not available",
@@ -225,6 +275,10 @@ mod tests {
             (
                 "ERROR: [x] x: This video is only available for registered users",
                 GrabError::SignInNeeded,
+            ),
+            (
+                "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable",
+                GrabError::VideoGone,
             ),
             (
                 "ERROR: Unsupported URL: https://example.org/",

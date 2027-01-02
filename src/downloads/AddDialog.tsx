@@ -69,6 +69,8 @@ export function AddDialog({
   backend,
   link: given,
   note,
+  fromChrome,
+  signedIn,
   onDismiss,
 }: {
   backend: Backend;
@@ -76,6 +78,9 @@ export function AddDialog({
   link: string;
   // Where the link came from, if not from the person typing it.
   note?: string;
+  // Chrome sent this link: its sign-in, if it had one, is used for it.
+  fromChrome?: boolean;
+  signedIn?: boolean;
   onDismiss(): void;
 }) {
   const [link, setLink] = useState(given);
@@ -90,6 +95,9 @@ export function AddDialog({
   // Only the newest check may answer.
   const latest = useRef(0);
   const pasted = useRef(false);
+  // Once the box is changed the link is the person's own, also if it ends up
+  // reading the same.
+  const retyped = useRef(false);
   const errorId = useId();
   const download = useRef<HTMLButtonElement>(null);
 
@@ -122,13 +130,21 @@ export function AddDialog({
     const mine = ++latest.current;
     setResult({ phase: "checking" });
     try {
-      const found = await backend.checkLink(value.trim());
+      const url = value.trim();
+      const sent = fromChrome && !retyped.current;
+      const found = await (sent
+        ? backend.checkLink(url, true)
+        : backend.checkLink(url));
       if (mine === latest.current) setResult({ phase: "ready", check: found });
     } catch (reason) {
       if (mine === latest.current)
         setResult({
           phase: "bad",
-          message: linkErrorText(toGrabError(reason)),
+          message: linkErrorText(
+            toGrabError(reason),
+            value,
+            signedIn && !retyped.current,
+          ),
         });
     }
   }
@@ -206,7 +222,10 @@ export function AddDialog({
         </>
       }
     >
-      {note && <p className="text-[13px] text-soft">{note}</p>}
+      {/* It is about the link that came, not one typed over it. */}
+      {note && !retyped.current && (
+        <p className="text-[13px] text-soft">{note}</p>
+      )}
       {!found && (
         <div className="grid gap-2">
           <input
@@ -223,6 +242,7 @@ export function AddDialog({
             onChange={(event) => {
               const { value } = event.target;
               latest.current++;
+              retyped.current = true;
               current.current = value;
               setLink(value);
               setResult({ phase: "idle" });

@@ -2,12 +2,35 @@ import { useEffect, useState } from "react";
 import { plainButton } from "../../src/shared";
 import { catching } from "./catch";
 import { ask, onWeb } from "./host";
-import { NOT_CONNECTED, sendProblem } from "./wording";
+import { Switch } from "./Switch";
+import { SIGN_IN, sendLink, signingIn } from "./signin";
+import { Warning } from "./Warning";
+import { menuProblems, NOT_CONNECTED, sendProblem } from "./wording";
 
 const DOWNLOADS = { permissions: ["downloads"] };
 const REFUSED = "Chrome did not give permission, so downloads stay in Chrome.";
+const NO_SIGN_IN =
+  "Chrome did not give permission, so the YouTube sign-in stays off.";
+// A rejection is not a "no". One known way to get it is a popup newer than the
+// manifest Chrome loaded, which a reload of the extension puts right.
+const COULD_NOT_ASK =
+  "Chrome could not ask for permission. Open chrome://extensions, click the round arrow on Grab, then try again.";
 
 type Link = "checking" | "connected" | "apart";
+
+/** Null if Chrome could not ask. Must be called inside a click. */
+async function request(
+  wanted: Parameters<typeof chrome.permissions.request>[0],
+) {
+  try {
+    return await chrome.permissions.request(wanted);
+  } catch (error) {
+    // Chrome's words about the permissions we name: nothing of the user's.
+    // biome-ignore lint/suspicious/noConsole: the only trace of why Chrome could not ask.
+    console.error(error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 export function Popup() {
   const [link, setLink] = useState<Link>("checking");
@@ -15,6 +38,8 @@ export function Popup() {
   const [sending, setSending] = useState<"no" | "now" | "done">("no");
   const [problem, setProblem] = useState("");
   const [on, setOn] = useState(false);
+  const [signin, setSignin] = useState(false);
+  const [warning, setWarning] = useState(false);
 
   // A Grab that is closed still counts: sending opens it.
   async function connect() {
@@ -32,11 +57,12 @@ export function Popup() {
     void Promise.all([catching(), chrome.permissions.contains(DOWNLOADS)]).then(
       ([wanted, allowed]) => setOn(wanted && allowed),
     );
+    void signingIn().then(setSignin);
     // What went wrong with the right-click menu, shown once.
     void chrome.storage.local.get("menuProblem").then(({ menuProblem }) => {
       if (typeof menuProblem !== "string") return;
-      if (menuProblem in sendProblem)
-        setProblem(sendProblem[menuProblem as keyof typeof sendProblem]);
+      if (menuProblem in menuProblems)
+        setProblem(menuProblems[menuProblem as keyof typeof menuProblems]);
       void chrome.storage.local.remove("menuProblem");
       void chrome.action.setBadgeText({ text: "" });
     });
@@ -45,7 +71,7 @@ export function Popup() {
   async function send(page: string) {
     setSending("now");
     setProblem("");
-    const answer = await ask({ type: "send", url: page });
+    const answer = await sendLink(page);
     setSending(answer === "ok" ? "done" : "no");
     if (answer === "unreachable") setLink("apart");
     else if (answer !== "ok") setProblem(sendProblem[answer]);
@@ -60,19 +86,43 @@ export function Popup() {
       return;
     }
     // Asked first, with no wait before it: Chrome allows it only in the click.
-    const given = await chrome.permissions
-      .request(DOWNLOADS)
-      .catch(() => false);
+    const given = await request(DOWNLOADS);
     if (given) await chrome.storage.local.set({ catch: true });
     else {
       setOn(false);
-      setProblem(REFUSED);
+      setProblem(given === null ? COULD_NOT_ASK : REFUSED);
     }
+  }
+
+  async function toggleSignin(wanted: boolean) {
+    setProblem("");
+    if (wanted) return setWarning(true);
+    setSignin(false);
+    await chrome.storage.local.set({ signin: false });
+    await chrome.permissions.remove(SIGN_IN);
+  }
+
+  async function turnOn() {
+    // Asked first, with no wait before it: Chrome allows it only in the click.
+    const asked = request(SIGN_IN);
+    setWarning(false);
+    const given = await asked;
+    if (given) await chrome.storage.local.set({ signin: true });
+    else setProblem(given === null ? COULD_NOT_ASK : NO_SIGN_IN);
+    setSignin(given === true);
   }
 
   const apart = link === "apart";
   const cannot = url !== null && !onWeb(url);
   const alert = apart ? NOT_CONNECTED : problem;
+
+  if (warning)
+    return (
+      <Warning
+        onCancel={() => setWarning(false)}
+        onTurnOn={() => void turnOn()}
+      />
+    );
 
   return (
     <div className="w-80 bg-panel text-ink">
@@ -125,22 +175,18 @@ export function Popup() {
                 : ""}
         </p>
       </div>
-      <label className="flex cursor-pointer items-center gap-3 border-line border-t px-4 py-2.5">
-        <span className="flex-1">
-          Let Grab catch downloads
-          <small className="block text-[13px] text-soft">
-            Files you download go to Grab.
-          </small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={on}
-          className="switch"
-          checked={on}
-          onChange={(event) => void toggle(event.target.checked)}
-        />
-      </label>
+      <Switch
+        name="Let Grab catch downloads"
+        what="Files you download go to Grab."
+        on={on}
+        onChange={(wanted) => void toggle(wanted)}
+      />
+      <Switch
+        name="Use my YouTube sign-in"
+        what="For videos YouTube keeps from strangers."
+        on={signin}
+        onChange={(wanted) => void toggleSignin(wanted)}
+      />
     </div>
   );
 }

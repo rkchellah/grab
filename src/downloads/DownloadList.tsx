@@ -4,6 +4,17 @@ import { DownloadRow, type RowActions } from "./DownloadRow";
 
 type Status = Download["state"]["status"];
 
+const finishedAt = ({ state }: Download) =>
+  state.status === "finished" ? state.finishedAt : 0;
+
+/**
+ * The newest on top. Only what is shown: the queue keeps the list's own order,
+ * because the top one starts next. Sorting is stable, so of two that finished
+ * at once the later one in the list stays first.
+ */
+const newestFirst = (rows: Download[]) =>
+  [...rows].reverse().sort((a, b) => finishedAt(b) - finishedAt(a));
+
 export function DownloadList({
   downloads,
   actions,
@@ -20,7 +31,8 @@ export function DownloadList({
     statuses: Status[],
     clear?: { label: string; run(): void },
   ) => {
-    const rows = downloads.filter((d) => statuses.includes(d.state.status));
+    const inList = downloads.filter((d) => statuses.includes(d.state.status));
+    const rows = statuses.includes("queued") ? inList : newestFirst(inList);
     if (rows.length === 0) return null;
     return (
       <section className="group/group">

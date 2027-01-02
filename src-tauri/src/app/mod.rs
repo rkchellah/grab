@@ -10,6 +10,14 @@ use crate::browser;
 use crate::downloads::{Core, commands};
 use crate::media;
 
+/// The page is drawn at the size of the approved mockup as Chella sees it: in a
+/// browser at 80%, on a screen at 125%. The window's sizes in
+/// `tauri.conf.json` are this much smaller too. A zoom of the web view and not
+/// of the CSS, whose narrow layout reads the width of the view. WebView2 keeps
+/// a zoom set by the program across pages loaded later:
+/// https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller#get_zoomfactor
+const ZOOM: f64 = 0.8;
+
 /// If Chrome started Grab to pass it a message, does that instead of opening.
 pub fn run_as_chrome_host() -> bool {
     browser::run_host(&context().config().identifier)
@@ -51,6 +59,11 @@ pub fn run() -> tauri::Result<()> {
             app.manage(bridge);
             if let Some(window) = app.get_webview_window("main") {
                 caption::hide_text(&window);
+                // Here, before the page is drawn, so that it is never large
+                // first. A failure leaves it large, which still works.
+                if let Err(error) = window.set_zoom(ZOOM) {
+                    eprintln!("could not set the size of the page: {error}");
+                }
             }
             Ok(())
         })

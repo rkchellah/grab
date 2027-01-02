@@ -31,6 +31,7 @@ test("connecting asks first, then shows the steps and the folder", async () => {
   expect(connect).toHaveBeenCalledOnce();
   expect(text()).toContain("Now add Grab to Chrome");
   expect(text()).toContain("C:\\Program Files\\Grab\\extension");
+  expect(text()).toContain("Click the Grab icon in Chrome.");
   await user.click(await button("Done"));
   expect(await button("Waiting for Chrome")).toBeDefined();
 });

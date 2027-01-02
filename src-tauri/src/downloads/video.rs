@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::GrabError;
+use super::{GrabError, SignIn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +87,7 @@ pub struct Request {
     pub choice: Choice,
     /// The download's own folder, which exists.
     pub folder: PathBuf,
+    pub sign_in: Option<SignIn>,
 }
 
 pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -94,9 +95,14 @@ pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// Dropping a future from either method stops every program it started.
 pub trait VideoHelper: Send + Sync {
     /// A lookup made a few minutes ago, so that the site is not asked again.
-    fn remembered(&self, link: &str) -> Option<Found>;
+    /// With a sign-in and without are two different lookups.
+    fn remembered(&self, link: &str, sign_in: Option<&SignIn>) -> Option<Found>;
 
-    fn look_up(self: Arc<Self>, link: String) -> Boxed<Result<Found, GrabError>>;
+    fn look_up(
+        self: Arc<Self>,
+        link: String,
+        sign_in: Option<SignIn>,
+    ) -> Boxed<Result<Found, GrabError>>;
 
     /// Writes `request.choice.file_name()` into `request.folder`, carrying on
     /// from what is already there.

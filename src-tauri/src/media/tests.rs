@@ -2,9 +2,12 @@
 //! screens' tools do.
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,7 +15,10 @@ use tauri::async_runtime::{block_on, spawn};
 
 use super::Videos;
 use super::ytdlp::Programs;
-use crate::downloads::{Choice, GrabError, Request, Shared, VideoHelper};
+use crate::downloads::{
+    Choice, Cookie, Core, Download, DownloadState, GrabError, Request, Shared, SignIn, Update,
+    VideoHelper,
+};
 use crate::shared::testing::Folder;
 
 struct Stand {
@@ -48,6 +54,7 @@ impl Stand {
             link: Stand::link(mode),
             choice,
             folder: self.folder.path.join("part"),
+            sign_in: None,
         }
     }
 
@@ -81,11 +88,21 @@ fn a_video_is_looked_up_once_and_downloaded_from_that() {
     block_on(async {
         let stand = Stand::new();
         let link = Stand::link("ok");
-        let found = stand.videos.clone().look_up(link.clone()).await.unwrap();
+        let found = stand
+            .videos
+            .clone()
+            .look_up(link.clone(), None)
+            .await
+            .unwrap();
         assert_eq!((found.title.as_str(), found.seconds), ("A title", Some(3)));
         assert!(found.in_playlist);
-        assert!(stand.videos.remembered(&link).is_some());
-        assert!(stand.videos.remembered(&Stand::link("other")).is_none());
+        assert!(stand.videos.remembered(&link, None).is_some());
+        assert!(
+            stand
+                .videos
+                .remembered(&Stand::link("other"), None)
+                .is_none()
+        );
 
         let progress = Shared::default();
         let request = stand.request("ok", Choice::Best);
@@ -109,7 +126,7 @@ fn expired_links_are_looked_up_again_once() {
     block_on(async {
         let stand = Stand::new();
         let link = Stand::link("expired");
-        stand.videos.clone().look_up(link).await.unwrap();
+        stand.videos.clone().look_up(link, None).await.unwrap();
         let request = stand.request("expired", Choice::Sound);
         let videos = stand.videos.clone();
         videos.download(request, Shared::default()).await.unwrap();
@@ -123,9 +140,9 @@ fn a_failed_lookup_says_why_and_is_not_remembered() {
     block_on(async {
         let stand = Stand::new();
         let link = Stand::link("private");
-        let found = stand.videos.clone().look_up(link.clone()).await;
+        let found = stand.videos.clone().look_up(link.clone(), None).await;
         assert_eq!(found.unwrap_err(), GrabError::VideoGone);
-        assert!(stand.videos.remembered(&link).is_none());
+        assert!(stand.videos.remembered(&link, None).is_none());
     });
 }
 
@@ -197,7 +214,7 @@ fn helper_runs_until_killed() {
     };
     block_on(async {
         let videos = stand_in(&folder);
-        let _ = videos.look_up(Stand::link("hang")).await;
+        let _ = videos.look_up(Stand::link("hang"), None).await;
     });
 }
 
@@ -220,4 +237,187 @@ fn a_crash_leaves_no_helper_running() {
     grab.kill().unwrap();
     grab.wait().unwrap();
     stand.assert_child_is_dead();
+}
+
+fn sign_in() -> Option<SignIn> {
+    SignIn::new(vec![Cookie {
+        name: "SID".into(),
+        value: "very-secret".into(),
+        domain: ".youtube.com".into(),
+        path: "/".into(),
+        secure: true,
+        expires: Some(2_000_000_000),
+    }])
+}
+
+/// Every file under `folder`, with what it holds.
+fn files(folder: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        match path.is_dir() {
+            true => found.extend(files(&path)),
+            false => found.push((path.clone(), fs::read(path).unwrap())),
+        }
+    }
+    found
+}
+
+#[test]
+fn a_sign_in_reaches_only_its_own_runs_and_no_file_stays() {
+    block_on(async {
+        let stand = Stand::new();
+        let link = Stand::link("ok");
+        let videos = stand.videos.clone();
+        videos
+            .clone()
+            .look_up(link.clone(), sign_in())
+            .await
+            .unwrap();
+        // The same address without it is another lookup.
+        assert!(videos.remembered(&link, None).is_none());
+        assert!(videos.remembered(&link, sign_in().as_ref()).is_some());
+
+        let mut request = stand.request("ok", Choice::Best);
+        request.sign_in = sign_in();
+        let run = videos.clone().download(request, Shared::default());
+        run.await.unwrap();
+
+        let given = fs::read_to_string(stand.folder.path.join("log.cookies")).unwrap();
+        let line = ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tvery-secret\r\n";
+        assert_eq!(given.matches("# Netscape HTTP Cookie File\r\n").count(), 2);
+        assert_eq!(given.matches(line).count(), 2);
+        let scratch = stand.folder.path.join("scratch");
+        for file in given.lines().filter(|line| line.ends_with("cookies.txt")) {
+            assert!(PathBuf::from(file).starts_with(&scratch), "{file}");
+        }
+        assert!(files(&scratch).is_empty(), "a file stayed behind");
+        let saved = files(&stand.folder.path.join("part"));
+        let leaked = |bytes: &[u8]| bytes.windows(11).any(|at| at == b"very-secret");
+        assert!(
+            !saved.iter().any(|(_, bytes)| leaked(bytes)),
+            "in the save folder"
+        );
+
+        // Without one, yt-dlp is told to use none: the stand-in checks that.
+        videos.clone().look_up(link, None).await.unwrap();
+        let again = fs::read_to_string(stand.folder.path.join("log.cookies")).unwrap();
+        assert_eq!(again, given);
+    });
+}
+
+#[test]
+fn stopping_removes_the_cookie_file() {
+    block_on(async {
+        let stand = Stand::new();
+        let videos = stand.videos.clone();
+        let mut request = stand.request("slow", Choice::Best);
+        request.sign_in = sign_in();
+        let task = spawn(videos.download(request, Shared::default()));
+        stand.wait_for_child();
+        task.abort();
+        let _ = task.await;
+        stand.assert_child_is_dead();
+        assert!(files(&stand.folder.path.join("scratch")).is_empty());
+    });
+}
+
+/// A web page at every address, for the list to hand to the helper.
+fn page() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                request.push(byte[0]);
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    address
+}
+
+/// The first download, once it is as `wanted` says.
+fn first(updates: &Receiver<Update>, wanted: impl Fn(&DownloadState) -> bool) -> Download {
+    let began = Instant::now();
+    loop {
+        assert!(began.elapsed() < Duration::from_secs(30), "never so");
+        if let Ok(Update::List { downloads }) = updates.recv_timeout(Duration::from_secs(1))
+            && let Some(download) = downloads.into_iter().next()
+            && wanted(&download.state)
+        {
+            return download;
+        }
+    }
+}
+
+#[test]
+fn a_signed_in_video_leaves_no_cookie_behind() {
+    let clean = |text: &[u8]| !text.windows(11).any(|at| at == b"very-secret");
+    block_on(async {
+        let site = page();
+        for mode in ["ok", "slow", "fails", "refused"] {
+            let stand = Stand::new();
+            let (save, data) = (
+                stand.folder.path.join("save"),
+                stand.folder.path.join("data"),
+            );
+            fs::create_dir(&save).unwrap();
+            fs::create_dir(&data).unwrap();
+            let none = stand.folder.path.join("none.exe");
+            let videos = stand.videos.clone();
+            let core = Core::new(none, save.clone(), &data.join("grab.db"), videos).unwrap();
+            let (send, updates) = mpsc::channel();
+            let sink = Box::new(move |update| {
+                let _ = send.send(update);
+            });
+            core.watch(sink).await.unwrap();
+
+            let link = format!("{site}/watch?m={mode}");
+            core.offer_from_chrome(link.clone(), sign_in())
+                .await
+                .unwrap();
+            match core.check_link(link, true).await {
+                Err(error) => {
+                    assert_eq!(mode, "refused");
+                    let shown = format!("{error:?} {}", serde_json::to_string(&error).unwrap());
+                    assert!(clean(shown.as_bytes()), "{shown}");
+                }
+                Ok(check) => {
+                    core.add(check.check_id, Some(Choice::Best)).await.unwrap();
+                    let download = match mode {
+                        "ok" => first(&updates, |s| matches!(s, DownloadState::Finished { .. })),
+                        "fails" => first(&updates, |s| matches!(s, DownloadState::Failed { .. })),
+                        _ => {
+                            stand.wait_for_child();
+                            let running = first(&updates, |_| true);
+                            core.pause(running.id).await.unwrap();
+                            first(&updates, |s| matches!(s, DownloadState::Paused { .. }))
+                        }
+                    };
+                    let shown = format!("{download:?}");
+                    assert!(clean(shown.as_bytes()), "{shown}");
+                }
+            }
+            core.shutdown().await;
+
+            // It was signed in, or this would prove nothing.
+            let given = fs::read(stand.folder.path.join("log.cookies")).unwrap();
+            assert!(!clean(&given), "{mode}");
+            for (path, bytes) in files(&save).into_iter().chain(files(&data)) {
+                assert!(clean(&bytes), "{mode}: {}", path.display());
+            }
+            let scratch = stand.folder.path.join("scratch");
+            assert!(files(&scratch).is_empty(), "{mode}: a file stayed behind");
+            let seen = stand.folder.path.join("log.leaked").exists();
+            assert!(
+                !seen,
+                "{mode}: a cookie was in the save folder during the run"
+            );
+        }
+    });
 }

@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "Grab",
-        "width": 900,
-        "height": 600,
-        "minWidth": 640,
-        "minHeight": 480
+        "width": 768,
+        "height": 470,
+        "minWidth": 512,
+        "minHeight": 384
       }
     ],
     "security": {

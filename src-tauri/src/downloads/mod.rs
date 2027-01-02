@@ -11,6 +11,7 @@ mod manager;
 mod model;
 mod name;
 mod pieces;
+mod signin;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ use manager::{Manager, Message, Sink};
 use model::{Cleared, LinkCheck};
 #[cfg(test)]
 pub use model::{Download, DownloadState, Update};
+pub use signin::{Cookie, SignIn};
 use store::Store;
 pub use video::{
     Boxed, Choice, Found, Offer, Progress as VideoProgress, Request, Shared, VideoHelper,
@@ -44,6 +46,8 @@ pub struct Core {
     video: Arc<dyn VideoHelper>,
     /// Dropped by the next check, which is how it stops the one before.
     checking: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    /// The sign-in of the link Chrome sent last, and that link.
+    sent: Arc<Mutex<Option<(String, SignIn)>>>,
 }
 
 impl Core {
@@ -78,6 +82,7 @@ impl Core {
             client,
             video,
             checking: Arc::default(),
+            sent: Arc::default(),
         })
     }
 
@@ -86,10 +91,14 @@ impl Core {
     pub(crate) fn without_helpers(folder: &Path, database: &Path) -> Core {
         struct NoVideos;
         impl VideoHelper for NoVideos {
-            fn remembered(&self, _: &str) -> Option<Found> {
+            fn remembered(&self, _: &str, _: Option<&SignIn>) -> Option<Found> {
                 None
             }
-            fn look_up(self: Arc<Self>, _: String) -> Boxed<Result<Found, GrabError>> {
+            fn look_up(
+                self: Arc<Self>,
+                _: String,
+                _: Option<SignIn>,
+            ) -> Boxed<Result<Found, GrabError>> {
                 Box::pin(async { Err(GrabError::VideoHelper) })
             }
             fn download(self: Arc<Self>, _: Request, _: Shared) -> Boxed<Result<(), GrabError>> {
@@ -129,11 +138,22 @@ impl Core {
     }
 
     /// A new check stops the one before it, whose screen no longer wants it.
-    pub(crate) async fn check_link(&self, link: String) -> Result<LinkCheck, GrabError> {
+    /// `from_chrome` says that this is the link Chrome sent, so its sign-in
+    /// goes with it. A link typed or pasted never has one.
+    pub(crate) async fn check_link(
+        &self,
+        link: String,
+        from_chrome: bool,
+    ) -> Result<LinkCheck, GrabError> {
         let (newest, mut replaced) = oneshot::channel();
         *self.checking.lock().unwrap_or_else(PoisonError::into_inner) = Some(newest);
 
-        let mut look = Box::pin(self.look(link.trim()));
+        let link = link.trim().to_string();
+        let sign_in = match &*self.sent.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some((sent, sign_in)) if from_chrome && *sent == link => Some(sign_in.clone()),
+            _ => None,
+        };
+        let mut look = Box::pin(self.look(&link, sign_in.clone()));
         let (facts, video) = poll_fn(|context| {
             if Pin::new(&mut replaced).poll(context).is_ready() {
                 return Poll::Ready(Err(GrabError::OutOfDate));
@@ -141,24 +161,28 @@ impl Core {
             look.as_mut().poll(context)
         })
         .await?;
-        let link = link.trim().to_string();
-        self.ask(|reply| Message::Checked(link, Box::new(facts), video, reply))
+        drop(look);
+        self.ask(|reply| Message::Checked(link, Box::new(facts), video, sign_in, reply))
             .await
     }
 
     /// The facts of a link: a file's own, or a video page's.
-    async fn look(&self, link: &str) -> Result<(Facts, Option<Found>), GrabError> {
+    async fn look(
+        &self,
+        link: &str,
+        sign_in: Option<SignIn>,
+    ) -> Result<(Facts, Option<Found>), GrabError> {
         let host = link::parse(link)?
             .host_str()
             .unwrap_or_default()
             .to_string();
         // A page looked up a few minutes ago is not asked for again.
-        let found = match self.video.remembered(link) {
+        let found = match self.video.remembered(link, sign_in.as_ref()) {
             Some(found) => found,
             None => match link::check_new(&self.client, link).await? {
                 Target::File(facts) => return Ok((*facts, None)),
                 Target::Page { refused } => {
-                    match self.video.clone().look_up(link.to_string()).await {
+                    match self.video.clone().look_up(link.to_string(), sign_in).await {
                         // The site's own refusal says more than "no video".
                         Err(GrabError::NoVideo) => {
                             return Err(refused.unwrap_or(GrabError::NoVideo));
@@ -218,9 +242,18 @@ impl Core {
 
     /// Gives the screens a link to offer in the add dialog, also if they are
     /// not listening yet.
-    pub(crate) async fn offer_from_chrome(&self, link: String) -> Result<(), GrabError> {
+    pub(crate) async fn offer_from_chrome(
+        &self,
+        link: String,
+        sign_in: Option<SignIn>,
+    ) -> Result<(), GrabError> {
         link::parse(&link)?;
-        self.ask(|reply| Message::FromChrome(link, reply)).await
+        let link = link.trim().to_string();
+        let signed_in = sign_in.is_some();
+        *self.sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            sign_in.map(|sign_in| (link.clone(), sign_in));
+        self.ask(|reply| Message::FromChrome(link, signed_in, reply))
+            .await
     }
 
     /// Takes over a download from Chrome, if Grab would get the same file: one

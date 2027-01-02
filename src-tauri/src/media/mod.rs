@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 use reqwest::Url;
 use tokio::time::timeout;
 
-use crate::downloads::{Boxed, Found, GrabError, Request, Shared, VideoHelper};
+use crate::downloads::{Boxed, Found, GrabError, Request, Shared, SignIn, VideoHelper};
 use formats::{Looked, Selection};
-use ytdlp::{Programs, Removed};
+use ytdlp::Programs;
 
 /// How long one lookup may take.
 const LOOKUP: Duration = Duration::from_secs(60);
@@ -29,10 +29,15 @@ const MADE_FROM: &str = "formats";
 /// A real lookup is tens of kilobytes.
 const LARGEST_LOOKUP: u64 = 16 * 1024 * 1024;
 
-/// A successful lookup. It holds private links, so it stays in memory, except
-/// as a file in the download's own folder while yt-dlp reads it.
+/// A successful lookup. Its JSON is a secret: it holds private links, and
+/// yt-dlp puts cookies in it (`info_dict['cookies']`, `_calc_headers` in
+/// `yt_dlp/YoutubeDL.py` 2026.12.12, line 2721). So it stays in memory, except
+/// as a file in the private scratch folder while yt-dlp reads it, and has no
+/// `Debug` that could show it.
 struct Lookup {
     link: String,
+    /// What it was looked up with. Its answer holds those cookies.
+    sign_in: Option<SignIn>,
     at: Instant,
     json: Vec<u8>,
     looked: Looked,
@@ -71,24 +76,28 @@ impl Videos {
         self.newest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn recent(&self, link: &str) -> Option<Arc<Lookup>> {
-        self.newest()
-            .clone()
-            .filter(|lookup| lookup.link == link && lookup.at.elapsed() < REMEMBERED)
+    fn recent(&self, link: &str, sign_in: Option<&SignIn>) -> Option<Arc<Lookup>> {
+        self.newest().clone().filter(|lookup| {
+            lookup.link == link
+                && lookup.sign_in.as_ref() == sign_in
+                && lookup.at.elapsed() < REMEMBERED
+        })
     }
 
-    async fn fetch(&self, link: &str) -> Result<Arc<Lookup>, GrabError> {
+    async fn fetch(&self, link: &str, sign_in: Option<&SignIn>) -> Result<Arc<Lookup>, GrabError> {
         let _turn = self.turn.lock().await;
         let mut json = Vec::new();
         // A playlist's videos are not looked up one by one.
         let mut arguments: Vec<OsString> = ["--flat-playlist", "-J", "--"].map(Into::into).into();
         // After `--`, so that a link is never read as an option.
         arguments.push(link.into());
-        let run = self.programs.run(arguments, None, LARGEST_LOOKUP, |line| {
-            if !line.is_empty() {
-                json = line.to_vec();
-            }
-        });
+        let run = self
+            .programs
+            .run(arguments, None, sign_in, LARGEST_LOOKUP, |line| {
+                if !line.is_empty() {
+                    json = line.to_vec();
+                }
+            });
         timeout(LOOKUP, run)
             .await
             .map_err(|_| GrabError::Network)??;
@@ -96,6 +105,7 @@ impl Videos {
             Url::parse(link).is_ok_and(|url| url.query_pairs().any(|(key, _)| key == "list"));
         let lookup = Arc::new(Lookup {
             link: link.to_string(),
+            sign_in: sign_in.cloned(),
             at: Instant::now(),
             looked: formats::parse(&json, in_playlist)?,
             json,
@@ -113,13 +123,12 @@ impl Videos {
     ) -> Result<(), GrabError> {
         let selection = lookup.looked.selection(request.choice)?;
         prepare(&request.folder, selection, progress)?;
+        // Never in the save folder: a signed-in lookup holds the cookies.
         // Removed when this ends or is stopped, after the programs are gone.
-        let info = Removed(request.folder.join("info.json"));
-        fs::write(&info.0, &lookup.json).map_err(|_| GrabError::CannotWrite)?;
+        let info = self.programs.private_file("json", &lookup.json)?;
 
-        let mut arguments: Vec<OsString> = [
-            "--load-info-json",
-            "info.json",
+        let mut arguments: Vec<OsString> = vec!["--load-info-json".into(), info.0.clone().into()];
+        let rest = [
             "--continue",
             "--newline",
             "--progress",
@@ -129,9 +138,8 @@ impl Videos {
             "postprocess:GRABPP|%(progress.postprocessor)s",
             "-f",
             &selection.format,
-        ]
-        .map(Into::into)
-        .into();
+        ];
+        arguments.extend(rest.map(Into::into));
         let after: &[&str] = match request.choice.ending() {
             "m4a" => &["-x", "--audio-format", "m4a", "-o", "sound.%(ext)s"],
             _ => &[
@@ -147,9 +155,13 @@ impl Videos {
 
         let mut parts = Parts::new(selection.format.split('+').count());
         self.programs
-            .run(arguments, Some(&request.folder), 4096, |line| {
-                parts.read(&String::from_utf8_lossy(line), &mut progress.lock());
-            })
+            .run(
+                arguments,
+                Some(&request.folder),
+                request.sign_in.as_ref(),
+                4096,
+                |line| parts.read(&String::from_utf8_lossy(line), &mut progress.lock()),
+            )
             .await?;
         if !request.folder.join(request.choice.file_name()).is_file() {
             return Err(GrabError::VideoHelper);
@@ -225,12 +237,20 @@ impl Parts {
 }
 
 impl VideoHelper for Videos {
-    fn remembered(&self, link: &str) -> Option<Found> {
-        self.recent(link).map(|lookup| lookup.looked.found.clone())
+    fn remembered(&self, link: &str, sign_in: Option<&SignIn>) -> Option<Found> {
+        let lookup = self.recent(link, sign_in);
+        lookup.map(|lookup| lookup.looked.found.clone())
     }
 
-    fn look_up(self: Arc<Self>, link: String) -> Boxed<Result<Found, GrabError>> {
-        Box::pin(async move { Ok(self.fetch(&link).await?.looked.found.clone()) })
+    fn look_up(
+        self: Arc<Self>,
+        link: String,
+        sign_in: Option<SignIn>,
+    ) -> Boxed<Result<Found, GrabError>> {
+        Box::pin(async move {
+            let lookup = self.fetch(&link, sign_in.as_ref()).await?;
+            Ok(lookup.looked.found.clone())
+        })
     }
 
     fn download(
@@ -239,14 +259,15 @@ impl VideoHelper for Videos {
         progress: Shared,
     ) -> Boxed<Result<(), GrabError>> {
         Box::pin(async move {
-            if let Some(lookup) = self.recent(&request.link) {
+            let sign_in = request.sign_in.as_ref();
+            if let Some(lookup) = self.recent(&request.link, sign_in) {
                 match self.take(&lookup, &request, &progress).await {
                     // The remembered media links may have expired. Look again.
                     Err(GrabError::AccessDenied | GrabError::VideoGone | GrabError::Network) => {}
                     ended => return ended,
                 }
             }
-            let lookup = self.fetch(&request.link).await?;
+            let lookup = self.fetch(&request.link, sign_in).await?;
             self.take(&lookup, &request, &progress).await
         })
     }

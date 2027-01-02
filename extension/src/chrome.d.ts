@@ -19,7 +19,16 @@ type DownloadItem = {
   canResume: boolean;
 };
 
-type Granted = { permissions?: string[] };
+type Granted = { permissions?: string[]; origins?: string[] };
+
+type ChromeCookie = {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  expirationDate?: number;
+};
 
 declare const chrome: {
   runtime: {
@@ -50,9 +59,15 @@ declare const chrome: {
     erase(query: { id: number }): Promise<unknown>;
     onCreated: ChromeEvent<[DownloadItem]>;
   };
+  /** Missing until the "cookies" permission is given. */
+  cookies?: {
+    getAll(query: { domain: string }): Promise<ChromeCookie[]>;
+  };
   contextMenus: {
     create(item: { id: string; title: string; contexts: string[] }): void;
-    onClicked: ChromeEvent<[{ linkUrl?: string }]>;
+    onClicked: ChromeEvent<
+      [{ menuItemId?: string | number; linkUrl?: string; srcUrl?: string }]
+    >;
   };
   action: {
     setBadgeText(details: { text: string }): Promise<void>;

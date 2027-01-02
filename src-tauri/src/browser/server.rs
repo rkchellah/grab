@@ -11,7 +11,7 @@ use tokio::time::{sleep, timeout};
 use super::protocol::{self, Refusal, Request};
 use super::register::{Registration, Status};
 use super::{pipe_name, windows};
-use crate::downloads::{Core, GrabError};
+use crate::downloads::{Core, GrabError, SignIn};
 
 /// The host waits no longer than this.
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -97,8 +97,12 @@ impl Server {
         };
         match request {
             Request::Ping {} => Ok(()),
-            Request::Send { url } => {
-                self.core.offer_from_chrome(url).await.map_err(refusal)?;
+            Request::Send { url, cookies } => {
+                let sign_in = SignIn::new(cookies);
+                self.core
+                    .offer_from_chrome(url, sign_in)
+                    .await
+                    .map_err(refusal)?;
                 (self.show)();
                 Ok(())
             }

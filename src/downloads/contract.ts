@@ -94,14 +94,16 @@ export type Update =
   // The clipboard held one link when the window came to the front.
   | { type: "copiedLink"; link: string }
   // The Chrome extension sent a link: show the add dialog for it.
-  | { type: "fromChrome"; link: string };
+  | { type: "fromChrome"; link: string; signedIn: boolean };
 
 // One method per command. Each rejects with a GrabError.
 export type Backend = {
   watchDownloads(onUpdate: (update: Update) => void): Promise<void>;
   getSaveFolder(): Promise<string>;
   chooseSaveFolder(): Promise<string | null>;
-  checkLink(link: string): Promise<LinkCheck>;
+  // fromChrome: this is the link Chrome sent, so its sign-in goes with it.
+  // Never for one that was typed or pasted.
+  checkLink(link: string, fromChrome?: true): Promise<LinkCheck>;
   // choice is null for a file.
   addDownload(checkId: string, choice: Choice | null): Promise<void>;
   pauseDownload(id: string): Promise<void>;
